@@ -1,0 +1,22 @@
+{
+  "name": "lona-remotion-engine",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Programmatic 9:16 Ranking Shorts engine built from rea-video reference specs",
+  "scripts": {
+    "dev": "remotion studio",
+    "render": "remotion render RankingShort",
+    "build": "remotion bundle"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.242",
+    "@remotion/cli": "^4.0.242",
+    "@remotion/media-utils": "^4.0.242"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.1",
+    "typescript": "^5.7.2"
+  }
+}

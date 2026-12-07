@@ -1,0 +1,100 @@
+{
+  "studio_name": "La Casa del Contenido",
+  "obsidian_vault": "studio/templates/obsidian",
+  "remotion_engine_dir": "studio/remotion-engine",
+  "output_dir": "studio/output",
+  "downloads_dir": "studio/downloads",
+  "event_hub_url": "http://127.0.0.1:8787/api/event",
+  "channels": [
+    {
+      "channel_id": "channel-01",
+      "slug": "channel1",
+      "enabled": true,
+      "display_name": "My Shorts Channel",
+      "handle": "@YourChannel",
+      "email": "you@example.com",
+      "niche": "Funny & Viral Cat Ranking Moments",
+      "language": "en",
+      "chrome_profile_dir": "profiles/channel1",
+      "cdp_port": 9231,
+      "desktop_launcher": "open-channel1-login.bat",
+      "remotion": {
+        "headerBarHeightPct": 18.2,
+        "keyword1Color": "#FF1A1A",
+        "topicColor": "#00E5FF",
+        "engagementBait": true,
+        "rankDisplayLabels": ["1.", "2.", "3.", "6.", "4."],
+        "rankColors": ["#FFD700", "#FF8C00", "#FF2A2A", "#FFFFFF", "#FFFFFF"],
+        "revealSfxSrc": "sfx/pop.wav",
+        "revealSfxVolume": 0.32,
+        "watermark": "@YourChannel",
+        "fps": 30
+      },
+      "topic_presets": [
+        {
+          "keyword1": "Funniest",
+          "topic": "Orange Cat",
+          "topicColor": "#FF9F1C",
+          "reddit_subs": ["OneOrangeBraincell", "StartledCats", "CatsBeingCats"],
+          "search_queries": ["funny orange cat fail", "orange cat prank", "chaotic orange cat"],
+          "ai_hook_queries": ["ai orange cat dancing", "ai orange cat funny"],
+          "ai_hook_prompt": "Photorealistic vertical 9:16 smartphone video of a chubby orange tabby cat in a sunlit kitchen doing a funny viral reaction toward the camera, natural handheld lighting, crisp fur detail, no text, no watermark"
+        },
+        {
+          "keyword1": "Funniest",
+          "topic": "Black Cat",
+          "topicColor": "#00E5FF",
+          "reddit_subs": ["blackcats", "StartledCats", "CatsBeingCats"],
+          "search_queries": ["funny black cat fail", "black cat startled", "black cat chaos"],
+          "ai_hook_queries": ["ai black cat dancing", "ai black cat funny"],
+          "ai_hook_prompt": "Photorealistic vertical 9:16 smartphone video of a sleek black cat in a living room doing a hilarious dramatic reaction directly into the lens, realistic apartment lighting, no text, no watermark"
+        },
+        {
+          "keyword1": "Funniest",
+          "topic": "Cat Prank",
+          "topicColor": "#FFE600",
+          "reddit_subs": ["StartledCats", "CatSlaps", "FunnyAnimals"],
+          "search_queries": ["funny cat prank cucumber", "cat surprised jump fail", "cat prank reaction"],
+          "ai_hook_queries": ["ai cat prank funny", "ai cat vs dog prank"],
+          "ai_hook_prompt": "Photorealistic vertical 9:16 smartphone video of a mischievous tabby cat reacting to a harmless prank in a kitchen, natural lighting, expressive cat face, no text, no watermark"
+        },
+        {
+          "keyword1": "Funniest",
+          "topic": "Cat vs Dog",
+          "topicColor": "#00E5FF",
+          "reddit_subs": ["CatsAndDogsBFF", "CatSlaps", "FunnyAnimals"],
+          "search_queries": ["funny cat vs dog slap", "cat scares dog funny", "cat bosses dog"],
+          "ai_hook_queries": ["ai cat vs dog funny", "ai cat pranks dog"],
+          "ai_hook_prompt": "Photorealistic vertical 9:16 outdoor park video of a smug tabby cat outsmarting a confused husky near a puddle, natural daylight, no text, no watermark"
+        },
+        {
+          "keyword1": "Weirdest",
+          "topic": "Cat Fail",
+          "topicColor": "#00E5FF",
+          "reddit_subs": ["miscatculations", "StartledCats", "Catculations"],
+          "search_queries": ["cat jump fail miscatculation", "funny cat slip fall", "weird cat moment"],
+          "ai_hook_queries": ["weird ai cat video funny", "ai cat fail funny"],
+          "ai_hook_prompt": "Photorealistic vertical 9:16 home camera video of a fluffy tabby cat miscalculating a hilarious leap onto a kitchen counter, natural kitchen lighting, no text, no watermark"
+        }
+      ],
+      "scraping": {
+        "sources": ["tiktok", "instagram"],
+        "min_clip_sec": 3.0,
+        "max_source_sec": 24.0,
+        "target_trim_sec": [4.8, 10.5],
+        "require_audio": true,
+        "ai_hook_pool_dir": "studio/downloads/hooks"
+      },
+      "publishing": {
+        "draft_mode": true,
+        "platforms": ["youtube", "tiktok", "instagram", "facebook"],
+        "hashtags": ["#cats", "#funnycats", "#catshorts", "#ranking", "#shorts", "#catprank", "#viral"],
+        "schedule": {
+          "morning_prep": "08:00",
+          "post_time": "16:00",
+          "timezone": "UTC"
+        }
+      }
+    }
+  ]
+}

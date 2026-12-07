@@ -1,0 +1,48 @@
+# =========================================================================
+# La Casa del Contenido — Strict Security & Runtime .gitignore
+# Personal data, secrets, Chrome profiles, videos, and DB state NEVER enter git!
+# =========================================================================
+
+# 1. Secrets & Private Local Configs (NEVER commit!)
+.env
+studio/.env
+*.env.local
+studio/config/channels.json
+open-*-login.bat
+
+# 2. Chrome Profiles & Browser Sessions
+profiles/
+
+# 3. Runtime State, SQLite DBs, Sessions, Meetings & Storyboards (keep folder via .gitkeep)
+studio/state/*
+!studio/state/.gitkeep
+
+# 4. Downloaded Media, Rendered Videos, Temp Clips & Reference Footage
+studio/downloads/
+studio/output/
+studio/logs/
+studio/remotion-engine/jobs/
+studio/remotion-engine/public/clips/
+studio/remotion-engine/out/
+analysis/
+refrence/
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+
+# 5. Dependencies, Build Artifacts & OS Junk
+.venv/
+venv/
+node_modules/
+studio/hq-web/dist/
+studio/hq-web/verify/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+*.tmp
+desktop.ini
+Thumbs.db
+.DS_Store

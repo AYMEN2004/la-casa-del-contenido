@@ -1,0 +1,178 @@
+export type AgentStatus =
+  | "idle"
+  | "working"
+  | "done"
+  | "warning"
+  | "error"
+  | "blocked"
+  | "paused_quota";
+
+export type AvatarType =
+  | "professor"
+  | "berlin"
+  | "nairobi"
+  | "rio"
+  | "denver"
+  | "helsinki"
+  | "tokyo";
+
+export interface AgentRecord {
+  agent_id: string;
+  channel_id: string;
+  role: string;
+  station: string;
+  status: AgentStatus | string;
+  progress: number;
+  message: string;
+  needs_human: number | boolean;
+  updated_at: string;
+  name: string;
+  subtitle: string;
+  office: string;
+  home_station: string;
+  accent: string;
+  avatar_type: AvatarType | string;
+  bio: string;
+}
+
+export interface LiveEvent {
+  ts: string;
+  agent_id: string;
+  channel_id: string;
+  role: string;
+  station: string;
+  status: string;
+  progress: number;
+  message: string;
+  needs_human?: boolean;
+  name?: string;
+  accent?: string;
+}
+
+export interface JobRecord {
+  job_id: string;
+  channel_id: string;
+  run_date: string;
+  title: string;
+  status: string;
+  current_stage?: string;
+  paused_reason?: string | null;
+  resume_after?: string | null;
+  output_mp4?: string | null;
+  updated_at: string;
+}
+
+export interface VideoAsset {
+  name: string;
+  rel_path: string;
+  url: string;
+  size_mb: number;
+  mtime: number;
+}
+
+export interface MeetingTurn {
+  meeting_id: string;
+  turn_index: number;
+  total_turns: number;
+  speaker_id: string;
+  speaker_name: string;
+  speaker_accent: string;
+  role: string;
+  seat: string;
+  text: string;
+  bubble_text: string;
+  ts: string;
+}
+
+export interface MeetingState {
+  active: boolean;
+  meeting_id: string | null;
+  channel: string;
+  topic: string | null;
+  agenda: string | null;
+  active_speaker_id: string | null;
+  active_bubble: string | null;
+  seat_assignments: Record<string, string>;
+  turns: MeetingTurn[];
+  total_turns: number;
+  approved_title: string | null;
+  obsidian_minutes: string | null;
+}
+
+export type SchedulerMode = "manual_only" | "semi_daily" | "drafts_daily";
+
+export interface SchedulerSnapshot {
+  config: {
+    mode: SchedulerMode;
+    run_time: string;
+    channels: string[];
+    with_meeting: boolean;
+    max_retries: number;
+    timeout_min: number;
+    kill_switch: boolean;
+    notify_telegram: boolean;
+    updated_at?: string;
+  };
+  today: string;
+  now_time: string;
+  due_now: string[];
+  done_today: Record<string, boolean>;
+  locked: boolean;
+  active_run: { channel: string; mode: string; started_at: string } | null;
+  last_run: {
+    channel: string;
+    date: string;
+    mode: string;
+    ok: boolean;
+    title?: string | null;
+    error?: string | null;
+    finished_at?: string;
+  } | null;
+}
+
+export interface StudioSnapshot {
+  ts: string;
+  studio_name: string;
+  pipeline_running: boolean;
+  used_clips_count: number;
+  channels: Array<{
+    channel_id: string;
+    slug: string;
+    display_name: string;
+    handle: string;
+    niche: string;
+    topic_presets?: Array<{ keyword1: string; topic: string }>;
+  }>;
+  agents: AgentRecord[];
+  recent_jobs: JobRecord[];
+  recent_uploads?: Array<{
+    job_id: string;
+    channel_id: string;
+    platform: string;
+    status: string;
+    mode: string;
+    post_url?: string | null;
+    error?: string | null;
+    updated_at: string;
+  }>;
+  recent_events: LiveEvent[];
+  videos: VideoAsset[];
+  meeting?: MeetingState;
+  scheduler?: SchedulerSnapshot;
+}
+
+export interface ProjectedLabel {
+  agent_id: string;
+  x: number;
+  y: number;
+  visible: boolean;
+}
+
+export type CameraPreset =
+  | "overview"
+  | "professor"
+  | "meeting"
+  | "flow"
+  | "channel1"
+  | "tokyo"
+  | "lounge";

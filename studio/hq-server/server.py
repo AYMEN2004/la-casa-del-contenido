@@ -1,0 +1,833 @@
+#!/usr/bin/env python3
+"""
+Live 3D Pixel-Art Company HQ Backend Server (`studio/hq-server/server.py`).
+
+Runs on http://127.0.0.1:8787 and bridges the REAL multi-agent studio to the 3D frontend:
+  - GET  /                   -> Built 3D Pixel-Art HQ web app (`studio/hq-web/dist`)
+  - WS   /ws                 -> Real-time WebSocket stream of agent movements, jobs & alerts
+  - POST /api/event          -> Instant push endpoint called by `bus.py` (`StudioBus.emit`)
+  - GET  /api/snapshot       -> Current SQLite snapshot + crew roster + recent events + outputs
+  - POST /api/ceo/run        -> Spawns real `ceo_orchestrator.py run` subprocess live!
+  - POST /api/ceo/resume     -> Resumes any quota-paused job from its exact SQLite checkpoint
+  - GET  /api/outputs        -> Lists rendered Ranking Shorts MP4s
+  - GET  /api/video/{rel}    -> Streams rendered MP4 directly into the 3D HQ side preview player
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+STUDIO_DIR = Path(__file__).resolve().parent.parent
+AGENTS_DIR = STUDIO_DIR / "agents"
+WEB_DIST_DIR = STUDIO_DIR / "hq-web" / "dist"
+OUTPUT_DIR = STUDIO_DIR / "output"
+
+sys.path.insert(0, str(AGENTS_DIR))
+from bus import EVENTS_PATH, StudioBus, get_default_channel_slug, load_studio_config  # noqa: E402
+from scheduler import (  # noqa: E402
+    compute_due_channels,
+    get_scheduler_snapshot,
+    load_scheduler_config,
+    load_scheduler_state,
+    run_scheduled_channel,
+    save_scheduler_config,
+)
+
+def get_crew_roster() -> dict[str, dict[str, Any]]:
+    """Build canonical named crew roster dynamically from the primary channel in channels.json."""
+    try:
+        cfg = load_studio_config()
+        chs = cfg.get("channels") or []
+        ch = next((c for c in chs if c.get("enabled", True)), chs[0] if chs else {})
+    except Exception:
+        ch = {}
+    slug = str(ch.get("slug") or "channel1")
+    ch_id = str(ch.get("channel_id") or "channel-01")
+    display = str(ch.get("display_name") or "Channel 01")
+    return {
+        "ceo": {
+            "name": "The Professor",
+            "subtitle": "CEO & Mastermind",
+            "office": "hq_ceo",
+            "home_station": "ceo_desk",
+            "accent": "#e11d48",
+            "avatar_type": "professor",
+            "bio": "Sergio Marquina. Single point of contact with you. Never touches worker tasks directly—delegates strategy strictly to Berlin.",
+        },
+        "content-advisor": {
+            "name": "Berlin",
+            "subtitle": "Content Creator Advisor",
+            "office": "hq_advisor",
+            "home_station": "advisor_desk",
+            "accent": "#f59e0b",
+            "avatar_type": "berlin",
+            "bio": "Master strategist powered by the content-creator skill. Crafts titles, hooks, captions, and delegates tickets to Nairobi and Channel Offices.",
+        },
+        "shared-flow-agent": {
+            "name": "Nairobi",
+            "subtitle": "External AI Studio (Omni + Nano Banana)",
+            "office": "shared_ai",
+            "home_station": "flow_studio",
+            "accent": "#06b6d4",
+            "avatar_type": "nairobi",
+            "bio": "Runs the standalone External Google Flow Lab outside all channel offices. Forges viral AI hooks with Omni 1.2 Flash & Nano Banana 2.1.",
+        },
+        f"{slug}-scraper": {
+            "name": "Rio",
+            "subtitle": "Clip Scout (TikTok & Instagram)",
+            "office": ch_id,
+            "home_station": "scout_terminal",
+            "accent": "#38bdf8",
+            "avatar_type": "rio",
+            "bio": f"Inside {display} office. Scans TikTok & Instagram in parallel using vidIQ trend signals, filters AI slop, and visually reviews finalists via compact 6-frame storyboards.",
+        },
+        f"{slug}-editor": {
+            "name": "Denver",
+            "subtitle": "Remotion Video Editor",
+            "office": ch_id,
+            "home_station": "edit_bay",
+            "accent": "#a855f7",
+            "avatar_type": "denver",
+            "bio": f"Inside {display} office. Compiles strictly 5 clips into the compact solid-black Remotion layout and runs -14 LUFS audio & FFmpeg QC.",
+        },
+        f"{slug}-publisher": {
+            "name": "Helsinki",
+            "subtitle": "Multi-Platform Publisher",
+            "office": ch_id,
+            "home_station": "upload_tower",
+            "accent": "#10b981",
+            "avatar_type": "helsinki",
+            "bio": f"Inside {display} office. Broadcasts verified Shorts to YouTube, TikTok, Instagram Reels & Facebook Reels with CAPTCHA/2FA safety pause.",
+        },
+        "skill-scout": {
+            "name": "Tokyo",
+            "subtitle": "Skill Scout (skills.sh + Obsidian)",
+            "office": "hq_skills",
+            "home_station": "skill_lab",
+            "accent": "#ec4899",
+            "avatar_type": "tokyo",
+            "bio": "Runs the Skill Scout Lab. Searches skills.sh via find-skills, vets candidates against our Windows 11 + Remotion + 3D HQ Obsidian context, and installs approved skills.",
+        },
+    }
+
+
+CREW_ROSTER: dict[str, dict[str, Any]] = get_crew_roster()
+
+
+class ConnectionManager:
+    def __init__(self) -> None:
+        self.clients: set[WebSocket] = set()
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self.clients.add(ws)
+
+    def disconnect(self, ws: WebSocket) -> None:
+        self.clients.discard(ws)
+
+    async def broadcast(self, message: dict[str, Any]) -> None:
+        if not self.clients:
+            return
+        payload = json.dumps(message, ensure_ascii=False)
+        dead: list[WebSocket] = []
+        for ws in list(self.clients):
+            try:
+                await ws.send_text(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.clients.discard(ws)
+
+
+ws_manager = ConnectionManager()
+active_run_proc: subprocess.Popen[str] | None = None
+_last_event_offset: int = 0
+
+MEETINGS_DIR = STUDIO_DIR / "state" / "meetings"
+meeting_state: dict[str, Any] = {
+    "active": False,
+    "meeting_id": None,
+    "channel": get_default_channel_slug(),
+    "topic": None,
+    "agenda": None,
+    "active_speaker_id": None,
+    "active_bubble": None,
+    "seat_assignments": {},
+    "turns": [],
+    "total_turns": 0,
+    "approved_title": None,
+    "obsidian_minutes": None,
+}
+
+
+def _load_latest_meeting_if_idle() -> dict[str, Any]:
+    if meeting_state["active"] or meeting_state["turns"]:
+        return meeting_state
+    latest = MEETINGS_DIR / "latest_meeting.json"
+    if latest.exists():
+        try:
+            data = json.loads(latest.read_text(encoding="utf-8"))
+            return {
+                "active": False,
+                "meeting_id": data.get("meeting_id"),
+                "channel": data.get("channel") or get_default_channel_slug(),
+                "topic": data.get("approved_title"),
+                "agenda": data.get("agenda"),
+                "active_speaker_id": None,
+                "active_bubble": None,
+                "seat_assignments": {},
+                "turns": data.get("turns", []),
+                "total_turns": len(data.get("turns", [])),
+                "approved_title": data.get("approved_title"),
+                "obsidian_minutes": data.get("obsidian_minutes"),
+            }
+        except Exception:
+            pass
+    return meeting_state
+
+
+def read_recent_events(limit: int = 60) -> list[dict[str, Any]]:
+    if not EVENTS_PATH.exists():
+        return []
+    lines = EVENTS_PATH.read_text(encoding="utf-8", errors="replace").splitlines()
+    out = []
+    for ln in lines[-limit:]:
+        ln = ln.strip()
+        if not ln:
+            continue
+        try:
+            out.append(json.loads(ln))
+        except Exception:
+            continue
+    return out
+
+
+def list_rendered_videos() -> list[dict[str, Any]]:
+    videos: list[dict[str, Any]] = []
+    if not OUTPUT_DIR.exists():
+        return videos
+    for mp4 in sorted(OUTPUT_DIR.rglob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True):
+        rel = mp4.relative_to(OUTPUT_DIR).as_posix()
+        videos.append(
+            {
+                "name": mp4.name,
+                "rel_path": rel,
+                "url": f"/api/video/{rel}",
+                "size_mb": round(mp4.stat().st_size / (1024 * 1024), 2),
+                "mtime": int(mp4.stat().st_mtime),
+            }
+        )
+    return videos[:20]
+
+
+def build_full_snapshot() -> dict[str, Any]:
+    bus = StudioBus()
+    snap = bus.get_snapshot()
+    cfg = load_studio_config()
+
+    # Merge SQLite live agent states with canonical crew roster so all 7 named characters always appear
+    roster = get_crew_roster()
+    state_by_id = {a["agent_id"]: a for a in snap.get("agents", [])}
+    enriched_agents = []
+    for agent_id, meta in roster.items():
+        st = state_by_id.get(agent_id) or {
+            "agent_id": agent_id,
+            "channel_id": "hq" if meta["office"].startswith("hq") else meta["office"],
+            "role": agent_id,
+            "station": meta["home_station"],
+            "status": "idle",
+            "progress": 0.0,
+            "message": "Standing by for orders",
+            "needs_human": 0,
+            "updated_at": snap["ts"],
+        }
+        enriched_agents.append({**st, **meta})
+
+    # Include any future channels' agents dynamically too
+    for agent_id, st in state_by_id.items():
+        if agent_id not in roster:
+            enriched_agents.append(
+                {
+                    **st,
+                    "name": agent_id,
+                    "subtitle": st.get("role", "Agent"),
+                    "office": st.get("channel_id", "hq"),
+                    "home_station": st.get("station", "ceo_desk"),
+                    "accent": "#94a3b8",
+                    "avatar_type": "rio",
+                    "bio": "Autonomous studio agent.",
+                }
+            )
+
+    running = active_run_proc is not None and active_run_proc.poll() is None
+    return {
+        "type": "snapshot",
+        "ts": snap["ts"],
+        "studio_name": cfg.get("studio_name", "Antigravity Shorts Company"),
+        "pipeline_running": running,
+        "used_clips_count": snap["used_clips_count"],
+        "channels": cfg.get("channels", []),
+        "agents": enriched_agents,
+        "recent_jobs": snap.get("recent_jobs", []),
+        "recent_uploads": snap.get("recent_uploads", []),
+        "recent_events": read_recent_events(50),
+        "videos": list_rendered_videos(),
+        "meeting": _load_latest_meeting_if_idle(),
+        "scheduler": get_scheduler_snapshot(),
+    }
+
+
+async def tail_events_loop() -> None:
+    """Backup file tailer so CLI runs executed outside the web UI still animate live."""
+    global _last_event_offset
+    if EVENTS_PATH.exists():
+        _last_event_offset = EVENTS_PATH.stat().st_size
+    while True:
+        await asyncio.sleep(0.5)
+        try:
+            if not EVENTS_PATH.exists():
+                continue
+            size = EVENTS_PATH.stat().st_size
+            if size < _last_event_offset:
+                _last_event_offset = 0
+            if size > _last_event_offset:
+                with EVENTS_PATH.open("r", encoding="utf-8", errors="replace") as fh:
+                    fh.seek(_last_event_offset)
+                    chunk = fh.read()
+                    _last_event_offset = fh.tell()
+                for ln in chunk.splitlines():
+                    ln = ln.strip()
+                    if not ln:
+                        continue
+                    try:
+                        ev = json.loads(ln)
+                        meta = get_crew_roster().get(ev.get("agent_id", ""), {})
+                        await ws_manager.broadcast({"type": "event", "event": {**ev, **meta}})
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+
+telegram_bot_proc: subprocess.Popen[str] | None = None
+
+
+def _has_telegram_token() -> bool:
+    env_file = STUDIO_DIR / ".env"
+    if not env_file.exists():
+        return False
+    for raw in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if line.startswith("TELEGRAM_BOT_TOKEN="):
+            val = line.split("=", 1)[1].strip().strip('"').strip("'")
+            return bool(val)
+    return False
+
+
+scheduler_running: bool = False
+
+
+async def scheduler_tick_loop() -> None:
+    """Single-engine background daily scheduler loop (checks every 30s; same-day catch-up only)."""
+    global scheduler_running
+    await asyncio.sleep(6)
+    while True:
+        try:
+            busy = scheduler_running or (active_run_proc is not None and active_run_proc.poll() is None)
+            if not busy:
+                cfg = load_scheduler_config()
+                state = load_scheduler_state()
+                due = compute_due_channels(cfg, state)
+                if due:
+                    ch_slug = due[0]
+                    scheduler_running = True
+                    await ws_manager.broadcast(build_full_snapshot())
+                    try:
+                        await asyncio.to_thread(run_scheduled_channel, ch_slug, cfg)
+                    finally:
+                        scheduler_running = False
+                        await ws_manager.broadcast(build_full_snapshot())
+        except Exception:
+            scheduler_running = False
+        await asyncio.sleep(30)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global telegram_bot_proc
+    task = asyncio.create_task(tail_events_loop())
+    sched_task = asyncio.create_task(scheduler_tick_loop())
+    if _has_telegram_token():
+        bot_script = AGENTS_DIR / "telegram_bot.py"
+        if bot_script.exists():
+            telegram_bot_proc = subprocess.Popen([sys.executable, str(bot_script)])
+    try:
+        yield
+    finally:
+        task.cancel()
+        sched_task.cancel()
+        if telegram_bot_proc is not None and telegram_bot_proc.poll() is None:
+            telegram_bot_proc.terminate()
+
+
+app = FastAPI(title="La Casa del Contenido — 3D Pixel-Art Company HQ", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:8787", "http://localhost:8787"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
+)
+
+
+class CeoRunRequest(BaseModel):
+    channel: str = Field(default_factory=get_default_channel_slug)
+    direction: str | None = None
+    custom_hook_path: str | None = None
+    dry_run: bool = True
+    use_flow: bool = False
+    live: bool = False
+    skip_publish: bool = False
+    simulate_quota_at: str | None = None
+    with_meeting: bool = False
+
+
+class MeetingStartRequest(BaseModel):
+    channel: str = Field(default_factory=get_default_channel_slug)
+    agenda: str | None = None
+    use_flow: bool = False
+    auto_produce: bool = False
+    dry_run: bool = False
+    pace_sec: float = 3.2
+
+
+class CeoResumeRequest(BaseModel):
+    job_id: str
+    channel: str = Field(default_factory=get_default_channel_slug)
+    dry_run: bool = True
+    live: bool = False
+
+
+class ManualRunRequest(BaseModel):
+    channel: str = Field(default_factory=get_default_channel_slug)
+    title: str
+    clip_urls: list[str]
+    hook_source: str | None = None
+    topic_color: str = "#00E5FF"
+    style_notes: str | None = None
+    engagement_bait: bool = True
+    caption: str | None = None
+    skip_publish: bool = True
+    live: bool = False
+
+
+class TokyoScoutRequest(BaseModel):
+    need: str
+    queries: list[str] | None = None
+
+
+class TokyoInstallRequest(BaseModel):
+    package: str
+
+
+class SchedulerUpdateRequest(BaseModel):
+    mode: str | None = None
+    run_time: str | None = None
+    with_meeting: bool | None = None
+    channels: list[str] | None = None
+    kill_switch: bool | None = None
+    notify_telegram: bool | None = None
+
+
+@app.get("/api/snapshot")
+async def api_snapshot() -> dict[str, Any]:
+    return build_full_snapshot()
+
+
+@app.get("/api/outputs")
+async def api_outputs() -> dict[str, Any]:
+    return {"videos": list_rendered_videos()}
+
+
+@app.get("/api/video/{rel_path:path}")
+async def api_video(rel_path: str):
+    target = (OUTPUT_DIR / rel_path).resolve()
+    if not str(target).startswith(str(OUTPUT_DIR.resolve())) or not target.exists():
+        raise HTTPException(status_code=404, detail="Video not found")
+    return FileResponse(str(target), media_type="video/mp4", filename=target.name)
+
+
+@app.post("/api/event")
+async def api_push_event(event: dict[str, Any]) -> dict[str, Any]:
+    """Instant real-time event hook called by StudioBus.emit()."""
+    meta = get_crew_roster().get(event.get("agent_id", ""), {})
+    await ws_manager.broadcast({"type": "event", "event": {**event, **meta}})
+    return {"ok": True}
+
+
+@app.get("/api/meeting/state")
+async def api_meeting_state() -> dict[str, Any]:
+    return _load_latest_meeting_if_idle()
+
+
+@app.post("/api/meeting/event")
+async def api_meeting_event(payload: dict[str, Any]) -> dict[str, Any]:
+    """Instant real-time Meeting Room turn & choreography stream from `meeting_room.py`."""
+    ev_type = payload.get("event_type")
+    if ev_type == "meeting_started":
+        meeting_state.update(
+            {
+                "active": True,
+                "meeting_id": payload.get("meeting_id"),
+                "channel": payload.get("channel") or get_default_channel_slug(),
+                "topic": payload.get("topic"),
+                "agenda": payload.get("agenda"),
+                "active_speaker_id": None,
+                "active_bubble": None,
+                "seat_assignments": payload.get("seat_assignments", {}),
+                "turns": [],
+                "total_turns": int(payload.get("total_turns", 0)),
+                "approved_title": None,
+                "obsidian_minutes": None,
+            }
+        )
+    elif ev_type == "meeting_turn":
+        meeting_state["active"] = True
+        meeting_state["active_speaker_id"] = payload.get("speaker_id")
+        meeting_state["active_bubble"] = payload.get("bubble_text") or payload.get("text")
+        turns = list(meeting_state.get("turns", []))
+        turns.append(payload)
+        meeting_state["turns"] = turns[-40:]
+    elif ev_type == "meeting_ended":
+        meeting_state["active"] = False
+        meeting_state["active_speaker_id"] = None
+        meeting_state["active_bubble"] = None
+        meeting_state["approved_title"] = payload.get("approved_title")
+        meeting_state["obsidian_minutes"] = payload.get("obsidian_minutes")
+
+    await ws_manager.broadcast({"type": "meeting", "event_type": ev_type, "payload": payload, "meeting": dict(meeting_state)})
+    return {"ok": True}
+
+
+@app.post("/api/meeting/start")
+async def api_meeting_start(req: MeetingStartRequest) -> JSONResponse:
+    global active_run_proc
+    if active_run_proc is not None and active_run_proc.poll() is None:
+        return JSONResponse({"ok": False, "error": "A CEO operation or meeting is already running."}, status_code=409)
+
+    if req.auto_produce:
+        cmd = [
+            sys.executable,
+            str(AGENTS_DIR / "ceo_orchestrator.py"),
+            "run",
+            "--channel",
+            req.channel,
+            "--with-meeting",
+            "--meeting-pace",
+            str(req.pace_sec),
+        ]
+        if req.agenda and req.agenda.strip():
+            cmd += ["--direction", req.agenda.strip()]
+        if req.use_flow:
+            cmd.append("--use-flow")
+        if req.dry_run:
+            cmd.append("--dry-run")
+    else:
+        cmd = [
+            sys.executable,
+            str(AGENTS_DIR / "meeting_room.py"),
+            "--channel",
+            req.channel,
+            "--pace-sec",
+            str(req.pace_sec),
+        ]
+        if req.agenda and req.agenda.strip():
+            cmd += ["--agenda", req.agenda.strip()]
+        if req.use_flow:
+            cmd.append("--use-flow")
+
+    active_run_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    asyncio.create_task(_watch_subprocess(active_run_proc))
+    await ws_manager.broadcast({"type": "pipeline_started", "pid": active_run_proc.pid, "channel": req.channel, "meeting": True})
+    return JSONResponse({"ok": True, "pid": active_run_proc.pid, "cmd": cmd})
+
+
+async def _watch_subprocess(proc: subprocess.Popen[str]) -> None:
+    while proc.poll() is None:
+        await asyncio.sleep(0.6)
+    await ws_manager.broadcast(build_full_snapshot())
+
+
+TOKYO_LAST_SCOUT_PATH = STUDIO_DIR / "state" / "tokyo_last_scout.json"
+
+
+@app.get("/api/scheduler")
+async def api_scheduler_get() -> dict[str, Any]:
+    return {"ok": True, "scheduler": get_scheduler_snapshot()}
+
+
+@app.post("/api/scheduler")
+async def api_scheduler_update(req: SchedulerUpdateRequest) -> JSONResponse:
+    patch = {k: v for k, v in req.model_dump().items() if v is not None}
+    try:
+        save_scheduler_config(patch)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    snap = get_scheduler_snapshot()
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse({"ok": True, "scheduler": snap})
+
+
+@app.post("/api/scheduler/stop")
+async def api_scheduler_emergency_stop() -> JSONResponse:
+    """Emergency Kill Switch: disables daily schedule AND stops any active CEO pipeline subprocess."""
+    global active_run_proc
+    save_scheduler_config({"kill_switch": True, "mode": "manual_only"})
+    killed_pid = None
+    if active_run_proc is not None and active_run_proc.poll() is None:
+        killed_pid = active_run_proc.pid
+        active_run_proc.terminate()
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse({"ok": True, "killed_pid": killed_pid, "scheduler": get_scheduler_snapshot()})
+
+
+@app.get("/api/tokyo/skills")
+async def api_tokyo_skills() -> dict[str, Any]:
+    from skill_scout_agent import list_installed_skills
+
+    last_scout = None
+    if TOKYO_LAST_SCOUT_PATH.exists():
+        try:
+            last_scout = json.loads(TOKYO_LAST_SCOUT_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            last_scout = None
+    return {"ok": True, "installed": list_installed_skills(), "last_scout": last_scout}
+
+
+@app.post("/api/tokyo/scout")
+async def api_tokyo_scout(req: TokyoScoutRequest) -> JSONResponse:
+    need = req.need.strip()
+    if not need:
+        return JSONResponse({"ok": False, "error": "Enter what capability or skill you need."}, status_code=400)
+
+    def _run() -> dict[str, Any]:
+        cmd = [
+            sys.executable,
+            str(AGENTS_DIR / "skill_scout_agent.py"),
+            "--need",
+            need,
+            "--out",
+            str(TOKYO_LAST_SCOUT_PATH),
+        ]
+        for q in (req.queries or [])[:3]:
+            if q.strip():
+                cmd += ["--query", q.strip()]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=140)
+        if TOKYO_LAST_SCOUT_PATH.exists():
+            try:
+                return json.loads(TOKYO_LAST_SCOUT_PATH.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        return {"ok": False, "error": (proc.stderr or proc.stdout)[-400:] or f"Tokyo exited {proc.returncode}"}
+
+    res = await asyncio.to_thread(_run)
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse(res, status_code=200 if res.get("ok") else 500)
+
+
+@app.post("/api/tokyo/install")
+async def api_tokyo_install(req: TokyoInstallRequest) -> JSONResponse:
+    pkg = req.package.strip()
+    if not pkg:
+        return JSONResponse({"ok": False, "error": "Missing skill package name."}, status_code=400)
+
+    def _run_inst() -> dict[str, Any]:
+        cmd = [sys.executable, str(AGENTS_DIR / "skill_scout_agent.py"), "--install", pkg]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=110)
+        txt = proc.stdout.strip()
+        brace = txt.rfind("{")
+        if brace != -1:
+            try:
+                return json.loads(txt[brace:])
+            except Exception:
+                pass
+        return {"ok": proc.returncode == 0, "output": (proc.stderr or txt)[-400:]}
+
+    res = await asyncio.to_thread(_run_inst)
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse(res, status_code=200 if res.get("ok") else 500)
+
+
+@app.post("/api/manual/run")
+async def api_manual_run(req: ManualRunRequest) -> JSONResponse:
+    global active_run_proc
+    if active_run_proc is not None and active_run_proc.poll() is None:
+        return JSONResponse({"ok": False, "error": "A studio operation is already running."}, status_code=409)
+
+    clean_urls = [str(u).strip() for u in req.clip_urls if str(u).strip()]
+    clean_hook = (req.hook_source or "").strip() or None
+    needed = 4 if clean_hook else 5
+    if len(clean_urls) < needed:
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": f"Please provide {needed} clip links" + (" (plus your Hook)" if clean_hook else " (or 1 Hook + 4 clip links)."),
+            },
+            status_code=400,
+        )
+
+    title_clean = req.title.strip()
+    if not title_clean:
+        return JSONResponse({"ok": False, "error": "Please enter a video title."}, status_code=400)
+
+    # Verify channel exists
+    cfg = load_studio_config()
+    if not any(c["slug"] == req.channel for c in cfg.get("channels", [])):
+        return JSONResponse({"ok": False, "error": f"Unknown channel '{req.channel}'."}, status_code=400)
+
+    manual_dir = STUDIO_DIR / "state" / "manual_requests"
+    manual_dir.mkdir(parents=True, exist_ok=True)
+    req_id = f"manual-{int(__import__('time').time())}"
+    spec_path = manual_dir / f"{req_id}.json"
+    tmp_path = manual_dir / f"{req_id}.tmp"
+    spec_payload = {
+        "request_id": req_id,
+        "channel": req.channel,
+        "title": title_clean,
+        "clip_urls": clean_urls[:needed],
+        "hook_source": clean_hook,
+        "topic_color": req.topic_color or "#00E5FF",
+        "style_notes": (req.style_notes or "").strip(),
+        "engagement_bait": bool(req.engagement_bait),
+        "caption": (req.caption or "").strip() or None,
+    }
+    tmp_path.write_text(json.dumps(spec_payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp_path.replace(spec_path)
+
+    cmd = [
+        sys.executable,
+        str(AGENTS_DIR / "ceo_orchestrator.py"),
+        "run",
+        "--channel",
+        req.channel,
+        "--manual-json",
+        str(spec_path),
+    ]
+    if req.skip_publish:
+        cmd.append("--skip-publish")
+    if req.live:
+        cmd.append("--live")
+
+    active_run_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    asyncio.create_task(_watch_subprocess(active_run_proc))
+    await ws_manager.broadcast(
+        {"type": "pipeline_started", "pid": active_run_proc.pid, "channel": req.channel, "manual": True, "request_id": req_id}
+    )
+    return JSONResponse({"ok": True, "pid": active_run_proc.pid, "request_id": req_id, "channel": req.channel, "title": title_clean})
+
+
+@app.post("/api/ceo/run")
+async def api_ceo_run(req: CeoRunRequest) -> JSONResponse:
+    global active_run_proc
+    if active_run_proc is not None and active_run_proc.poll() is None:
+        return JSONResponse({"ok": False, "error": "A CEO operation is already running."}, status_code=409)
+
+    cmd = [
+        sys.executable,
+        str(AGENTS_DIR / "ceo_orchestrator.py"),
+        "run",
+        "--channel",
+        req.channel,
+    ]
+    if req.direction and req.direction.strip():
+        cmd += ["--direction", req.direction.strip()]
+    if req.custom_hook_path and req.custom_hook_path.strip():
+        cmd += ["--custom-hook", req.custom_hook_path.strip()]
+    if req.dry_run:
+        cmd.append("--dry-run")
+    if req.use_flow:
+        cmd.append("--use-flow")
+    if req.live:
+        cmd.append("--live")
+    if req.skip_publish:
+        cmd.append("--skip-publish")
+    if req.simulate_quota_at:
+        cmd += ["--simulate-quota-at", req.simulate_quota_at]
+    if req.with_meeting:
+        cmd.append("--with-meeting")
+
+    active_run_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    asyncio.create_task(_watch_subprocess(active_run_proc))
+    await ws_manager.broadcast({"type": "pipeline_started", "pid": active_run_proc.pid, "channel": req.channel, "dry_run": req.dry_run})
+    return JSONResponse({"ok": True, "pid": active_run_proc.pid, "cmd": cmd})
+
+
+@app.post("/api/ceo/resume")
+async def api_ceo_resume(req: CeoResumeRequest) -> JSONResponse:
+    global active_run_proc
+    if active_run_proc is not None and active_run_proc.poll() is None:
+        return JSONResponse({"ok": False, "error": "A CEO operation is already running."}, status_code=409)
+
+    cmd = [
+        sys.executable,
+        str(AGENTS_DIR / "ceo_orchestrator.py"),
+        "resume",
+        "--job-id",
+        req.job_id,
+        "--channel",
+        req.channel,
+    ]
+    if req.dry_run:
+        cmd.append("--dry-run")
+    if req.live:
+        cmd.append("--live")
+
+    active_run_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    asyncio.create_task(_watch_subprocess(active_run_proc))
+    await ws_manager.broadcast({"type": "pipeline_started", "pid": active_run_proc.pid, "channel": req.channel, "resumed_job_id": req.job_id})
+    return JSONResponse({"ok": True, "pid": active_run_proc.pid})
+
+
+@app.websocket("/ws")
+async def ws_endpoint(ws: WebSocket) -> None:
+    await ws_manager.connect(ws)
+    try:
+        await ws.send_text(json.dumps(build_full_snapshot(), ensure_ascii=False))
+        while True:
+            msg = await ws.receive_text()
+            if msg.strip() == "ping":
+                await ws.send_text(json.dumps({"type": "pong"}))
+            elif msg.strip() == "snapshot":
+                await ws.send_text(json.dumps(build_full_snapshot(), ensure_ascii=False))
+    except WebSocketDisconnect:
+        ws_manager.disconnect(ws)
+    except Exception:
+        ws_manager.disconnect(ws)
+
+
+if WEB_DIST_DIR.exists():
+    assets_dir = WEB_DIST_DIR / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    @app.get("/")
+    async def serve_index():
+        return FileResponse(str(WEB_DIST_DIR / "index.html"))
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="127.0.0.1", port=8787, log_level="info")

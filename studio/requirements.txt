@@ -1,0 +1,11 @@
+# Core Python dependencies for La Casa del Contenido (Multi-Agent Shorts Studio & 3D HQ)
+# Tested on Windows 11 with Python 3.11+
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.7.0
+websockets>=12.0
+playwright>=1.50.0
+yt-dlp>=2025.1.0
+curl-cffi>=0.10.0
+pillow>=10.0.0
+requests>=2.31.0
