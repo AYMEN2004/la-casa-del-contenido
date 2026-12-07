@@ -285,6 +285,7 @@ export class CompanyScene {
   private camGoalPos: THREE.Vector3 | null = null;
   private camGoalTarget: THREE.Vector3 | null = null;
   private camGoalZoom: number | null = null;
+  private pressedKeys = new Set<string>();
 
   private onSelect: (agentId: string | null) => void;
   private onLabelsUpdate: (labels: ProjectedLabel[]) => void;
@@ -310,33 +311,38 @@ export class CompanyScene {
       frustum * aspect,
       frustum,
       -frustum,
-      0.1,
-      170
+      -140,
+      260
     );
     this.camera.position.set(...CAMERA_PRESETS.overview.pos);
     this.camera.zoom = CAMERA_PRESETS.overview.zoom;
     this.camera.updateProjectionMatrix();
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.BasicShadowMap;
-    this.renderer.domElement.style.imageRendering = "pixelated";
     this.renderer.domElement.style.display = "block";
     container.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
+    this.controls.enablePan = true;
+    this.controls.enableRotate = true;
+    this.controls.enableZoom = true;
+    this.controls.screenSpacePanning = true;
+    this.controls.panSpeed = 1.45;
+    this.controls.rotateSpeed = 0.95;
+    this.controls.zoomSpeed = 1.45;
     this.controls.target.set(...CAMERA_PRESETS.overview.target);
-    this.controls.minZoom = 0.65;
-    this.controls.maxZoom = 3.5;
-    this.controls.maxPolarAngle = Math.PI / 2.22;
+    this.controls.minZoom = 0.45;
+    this.controls.maxZoom = 14.0;
+    this.controls.minPolarAngle = 0.06;
+    this.controls.maxPolarAngle = Math.PI / 2.02;
     this.controls.addEventListener("start", () => {
-      this.camGoalPos = null;
-      this.camGoalTarget = null;
-      this.camGoalZoom = null;
+      this.cancelCameraGlide();
     });
 
     // Clean architectural daylight + crisp shadows across entire lot
@@ -370,9 +376,88 @@ export class CompanyScene {
     this.campusFx = buildVirtualCampus(this.scene, this.liveBoards);
 
     window.addEventListener("resize", this.handleResize);
+    window.addEventListener("keydown", this.handleKeyDown);
+    window.addEventListener("keyup", this.handleKeyUp);
+    window.addEventListener("blur", this.handleWindowBlur);
     this.renderer.domElement.addEventListener("pointerdown", this.handleClick);
+    this.renderer.domElement.addEventListener("dblclick", this.handleDoubleClick);
+    this.renderer.domElement.addEventListener("wheel", this.handleWheel, { passive: true });
     this.animate();
   }
+
+  private cancelCameraGlide(): void {
+    this.camGoalPos = null;
+    this.camGoalTarget = null;
+    this.camGoalZoom = null;
+  }
+
+  private handleWheel = (): void => {
+    this.cancelCameraGlide();
+  };
+
+  private isTypingTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName.toLowerCase();
+    return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
+  }
+
+  private handleKeyDown = (ev: KeyboardEvent): void => {
+    if (this.isTypingTarget(ev.target)) return;
+    const k = ev.key.toLowerCase();
+    if (
+      k === "w" ||
+      k === "a" ||
+      k === "s" ||
+      k === "d" ||
+      k === "q" ||
+      k === "e" ||
+      k === "arrowup" ||
+      k === "arrowdown" ||
+      k === "arrowleft" ||
+      k === "arrowright"
+    ) {
+      this.cancelCameraGlide();
+      this.pressedKeys.add(k);
+    } else if (k === "+" || k === "=") {
+      this.zoomBy(1.25);
+    } else if (k === "-" || k === "_") {
+      this.zoomBy(0.8);
+    }
+  };
+
+  private handleKeyUp = (ev: KeyboardEvent): void => {
+    this.pressedKeys.delete(ev.key.toLowerCase());
+  };
+
+  private handleWindowBlur = (): void => {
+    this.pressedKeys.clear();
+  };
+
+  public zoomBy(factor: number): void {
+    this.cancelCameraGlide();
+    const next = THREE.MathUtils.clamp(
+      this.camera.zoom * factor,
+      this.controls.minZoom,
+      this.controls.maxZoom
+    );
+    this.camera.zoom = next;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private handleDoubleClick = (ev: MouseEvent): void => {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hits = this.raycaster.intersectObjects(this.scene.children, true);
+    const hit = hits.find((h) => h.object !== this.selectionRing && h.object.visible);
+    if (!hit) return;
+    const delta = hit.point.clone().sub(this.controls.target);
+    this.camGoalTarget = hit.point.clone();
+    this.camGoalPos = this.camera.position.clone().add(delta);
+    const desiredZoom = Math.min(this.controls.maxZoom, Math.max(this.camera.zoom * 1.75, 4.2));
+    this.camGoalZoom = desiredZoom;
+  };
 
   public updateLiveBoards(
     snapshot: StudioSnapshot | null,
@@ -385,6 +470,7 @@ export class CompanyScene {
 
   public setRetroPixelMode(enabled: boolean): void {
     this.retroPixelMode = enabled;
+    this.renderer.domElement.style.imageRendering = enabled ? "pixelated" : "auto";
     this.handleResize();
   }
 
@@ -612,14 +698,46 @@ export class CompanyScene {
     const t = this.clock.elapsedTime;
 
     if (this.camGoalPos && this.camGoalTarget && this.camGoalZoom !== null) {
-      this.camera.position.lerp(this.camGoalPos, 0.08);
-      this.controls.target.lerp(this.camGoalTarget, 0.08);
-      this.camera.zoom = THREE.MathUtils.lerp(this.camera.zoom, this.camGoalZoom, 0.08);
+      this.camera.position.lerp(this.camGoalPos, 0.1);
+      this.controls.target.lerp(this.camGoalTarget, 0.1);
+      this.camera.zoom = THREE.MathUtils.lerp(this.camera.zoom, this.camGoalZoom, 0.1);
       this.camera.updateProjectionMatrix();
-      if (this.camera.position.distanceTo(this.camGoalPos) < 0.08) {
-        this.camGoalPos = null;
-        this.camGoalTarget = null;
-        this.camGoalZoom = null;
+      if (
+        this.camera.position.distanceTo(this.camGoalPos) < 0.06 &&
+        Math.abs(this.camera.zoom - this.camGoalZoom) < 0.03
+      ) {
+        this.cancelCameraGlide();
+      }
+    }
+
+    // Smooth WASD / Arrow free-camera panning + Q/E orbit (speed scales smoothly with zoom!)
+    if (this.pressedKeys.size > 0) {
+      const moveSpeed = (22 / Math.max(0.7, this.camera.zoom)) * dt;
+      const forward = new THREE.Vector3();
+      this.camera.getWorldDirection(forward);
+      forward.y = 0;
+      if (forward.lengthSq() > 1e-5) forward.normalize();
+      const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+      const pan = new THREE.Vector3();
+
+      if (this.pressedKeys.has("w") || this.pressedKeys.has("arrowup")) pan.addScaledVector(forward, moveSpeed);
+      if (this.pressedKeys.has("s") || this.pressedKeys.has("arrowdown")) pan.addScaledVector(forward, -moveSpeed);
+      if (this.pressedKeys.has("d") || this.pressedKeys.has("arrowright")) pan.addScaledVector(right, moveSpeed);
+      if (this.pressedKeys.has("a") || this.pressedKeys.has("arrowleft")) pan.addScaledVector(right, -moveSpeed);
+
+      if (pan.lengthSq() > 0) {
+        this.camera.position.add(pan);
+        this.controls.target.add(pan);
+      }
+
+      const rotStep = 1.65 * dt;
+      let rotDir = 0;
+      if (this.pressedKeys.has("q")) rotDir += 1;
+      if (this.pressedKeys.has("e")) rotDir -= 1;
+      if (rotDir !== 0) {
+        const offset = this.camera.position.clone().sub(this.controls.target);
+        offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), rotDir * rotStep);
+        this.camera.position.copy(this.controls.target).add(offset);
       }
     }
     this.controls.update();
@@ -912,7 +1030,12 @@ export class CompanyScene {
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener("resize", this.handleResize);
+    window.removeEventListener("keydown", this.handleKeyDown);
+    window.removeEventListener("keyup", this.handleKeyUp);
+    window.removeEventListener("blur", this.handleWindowBlur);
     this.renderer.domElement.removeEventListener("pointerdown", this.handleClick);
+    this.renderer.domElement.removeEventListener("dblclick", this.handleDoubleClick);
+    this.renderer.domElement.removeEventListener("wheel", this.handleWheel);
     this.controls.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

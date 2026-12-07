@@ -26,10 +26,11 @@ export const App: React.FC = () => {
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
   const [meeting, setMeeting] = useState<MeetingState | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"cmd" | "chat" | "meet" | "skills" | "feed" | "videos">("cmd");
+  const [activeTab, setActiveTab] = useState<"cmd" | "meet" | "skills" | "feed" | "videos">("cmd");
   const [camPreset, setCamPreset] = useState<CameraPreset>("overview");
   const [retroPixel, setRetroPixel] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
+  const [chatOpen, setChatOpen] = useState(true);
 
   // CEO Dispatch & Meeting Controls (AUTOMATIC untouched + MANUAL mode added!)
   const [dispatchMode, setDispatchMode] = useState<"auto" | "manual">("auto");
@@ -277,8 +278,7 @@ export const App: React.FC = () => {
   const openDirectChat = (agentId: string) => {
     setSelectedId(agentId);
     setChatAgentId(agentId);
-    setActiveTab("chat");
-    setPanelOpen(true);
+    setChatOpen(true);
     sceneRef.current?.setSelectedAgent(agentId);
   };
 
@@ -299,16 +299,16 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    if (activeTab === "chat" && chatAgentId) {
+    if (chatOpen && chatAgentId) {
       loadPrivateChat(chatAgentId);
     }
-  }, [activeTab, chatAgentId]);
+  }, [chatOpen, chatAgentId]);
 
   useEffect(() => {
-    if (activeTab === "chat") {
+    if (chatOpen) {
       chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [activeTab, chatState?.messages?.length, chatBusy]);
+  }, [chatOpen, chatState?.messages?.length, chatBusy]);
 
   const sendDirectChatMessage = async () => {
     const clean = chatInput.trim();
@@ -775,6 +775,14 @@ export const App: React.FC = () => {
             </button>
           ))}
           <button
+            className={`px-btn ${chatOpen ? "active" : ""}`}
+            style={{ borderColor: chatOpen ? "#10b981" : undefined, color: chatOpen ? "#6ee7b7" : undefined }}
+            onClick={() => setChatOpen((v) => !v)}
+            title="Show or hide the private 1-on-1 agent chat panel on the left"
+          >
+            {chatOpen ? "HIDE CHAT" : "🔒 CHAT"}
+          </button>
+          <button
             className={`px-btn ${retroPixel ? "active" : ""}`}
             onClick={() => setRetroPixel((v) => !v)}
             title="Toggle retro pixel resolution"
@@ -818,6 +826,205 @@ export const App: React.FC = () => {
         </div>
       ) : null}
 
+      {/* 4B. DEDICATED COLLAPSIBLE LEFT PRIVATE AGENT CHAT PANEL */}
+      {chatOpen ? (
+        <aside className="left-chat-drawer">
+          <div className="left-chat-header">
+            <span className="left-chat-title">🔒 DIRECT AGENT CHAT</span>
+            <button
+              type="button"
+              className="px-btn"
+              style={{ padding: "3px 7px", fontSize: 8 }}
+              onClick={() => setChatOpen(false)}
+              title="Hide left chat panel"
+            >
+              HIDE
+            </button>
+          </div>
+          <div className="left-chat-body">
+            <div className="chat-shell">
+              <div className="crew-chips">
+                {agents.map((ag) => (
+                  <button
+                    key={ag.agent_id}
+                    type="button"
+                    className={`crew-chip ${chatAgentId === ag.agent_id ? "selected" : ""}`}
+                    onClick={() => selectAndFocus(ag.agent_id)}
+                  >
+                    <span style={{ color: ag.accent }}>{ag.name}</span>
+                    <span className={`status-dot ${ag.status}`} />
+                  </button>
+                ))}
+              </div>
+
+              <div className="chat-privacy-banner">
+                <div className="chat-privacy-top">
+                  <span>
+                    🔒 PRIVATE TO {(activeChatAgent?.name || chatState?.agent_name || "AGENT").toUpperCase()} ONLY
+                  </span>
+                  <button
+                    type="button"
+                    className="px-btn"
+                    style={{ padding: "2px 6px", fontSize: 7.5 }}
+                    disabled={chatBusy}
+                    onClick={() => clearDirectChat(false)}
+                    title="Clear visible chat messages (keeps remembered private rules)"
+                  >
+                    CLEAR
+                  </button>
+                </div>
+                <div>
+                  {activeChatAgent?.subtitle || "Studio Specialist"} •{" "}
+                  {chatState?.directives_count ?? 0} private rule
+                  {(chatState?.directives_count ?? 0) === 1 ? "" : "s"} saved
+                  {(chatState?.directives_count ?? 0) > 0 ? (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <button
+                        type="button"
+                        onClick={() => clearDirectChat(true)}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          color: "#fda4af",
+                          cursor: "pointer",
+                          fontSize: 9.5,
+                          textDecoration: "underline",
+                          padding: 0,
+                        }}
+                      >
+                        reset rules
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="chat-thread">
+                {!chatState || chatState.messages.length === 0 ? (
+                  <div style={{ fontSize: 11, color: "#64748b", padding: 6 }}>
+                    Direct private channel with{" "}
+                    <strong style={{ color: activeChatAgent?.accent || "#e2e8f0" }}>
+                      {activeChatAgent?.name || "this agent"}
+                    </strong>
+                    . Only {activeChatAgent?.name || "this agent"} reads messages sent here — give standing
+                    instructions, ask questions, or issue role commands directly.
+                  </div>
+                ) : (
+                  chatState.messages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`chat-bubble ${m.sender}`}
+                      style={
+                        m.sender === "agent"
+                          ? { borderLeftColor: activeChatAgent?.accent || "#06b6d4" }
+                          : undefined
+                      }
+                    >
+                      <div className="chat-bubble-meta">
+                        <strong
+                          style={{
+                            color:
+                              m.sender === "owner"
+                                ? "#93c5fd"
+                                : activeChatAgent?.accent || "#67e8f9",
+                          }}
+                        >
+                          {m.sender === "owner" ? "YOU" : (activeChatAgent?.name || "AGENT").toUpperCase()}
+                        </strong>
+                        <span>{m.ts?.slice(11, 19)}</span>
+                      </div>
+                      <div>{m.text}</div>
+                      {m.directive_saved ? (
+                        <div className="chat-pill directive">
+                          📌 Saved private rule: {m.directive_saved}
+                        </div>
+                      ) : null}
+                      {m.action_result ? (
+                        <div className="chat-pill action">
+                          ⚡ {m.action_result.type}: {m.action_result.summary}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))
+                )}
+                {chatBusy ? (
+                  <div style={{ fontSize: 10.5, color: activeChatAgent?.accent || "#67e8f9", padding: "2px 4px" }}>
+                    ⏳ {activeChatAgent?.name || "Agent"} is reading your private message...
+                  </div>
+                ) : null}
+                <div ref={chatEndRef} />
+              </div>
+
+              {chatError ? (
+                <div style={{ fontSize: 10, color: "#fda4af" }}>{chatError}</div>
+              ) : null}
+
+              <div className="chat-compose">
+                <textarea
+                  className="chat-textarea"
+                  value={chatInput}
+                  disabled={chatBusy}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      sendDirectChatMessage();
+                    }
+                  }}
+                  placeholder={`Message ${activeChatAgent?.name || "agent"} privately... (Enter to send)`}
+                />
+                <button
+                  type="button"
+                  className="px-btn cyan"
+                  disabled={chatBusy || !chatInput.trim()}
+                  onClick={sendDirectChatMessage}
+                >
+                  {chatBusy
+                    ? `WAITING FOR ${(activeChatAgent?.name || "AGENT").toUpperCase()}...`
+                    : `SEND TO ${(activeChatAgent?.name || "AGENT").toUpperCase()}`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      ) : null}
+
+      {/* 4C. COMPACT FREE-CAMERA ZOOM & NAVIGATION CONTROLS */}
+      <div className="cam-controls-pill">
+        <button
+          type="button"
+          className="px-btn"
+          style={{ padding: "3px 8px", fontSize: 11 }}
+          onClick={() => sceneRef.current?.zoomBy(1.35)}
+          title="Zoom in closer (or press + / scroll wheel / double-click any dashboard)"
+        >
+          +
+        </button>
+        <button
+          type="button"
+          className="px-btn"
+          style={{ padding: "3px 8px", fontSize: 11 }}
+          onClick={() => sceneRef.current?.zoomBy(0.74)}
+          title="Zoom out (or press - / scroll wheel)"
+        >
+          −
+        </button>
+        <button
+          type="button"
+          className="px-btn"
+          style={{ padding: "4px 7px", fontSize: 8 }}
+          onClick={() => applyCamera("overview")}
+          title="Reset camera to full campus overview"
+        >
+          RESET
+        </button>
+        <span className="cam-controls-hint">
+          Drag: Orbit · Right-Drag / WASD: Pan · Q/E: Spin · Scroll / Dbl-Click: Deep Zoom
+        </span>
+      </div>
+
       {/* 5. SLEEK COLLAPSIBLE RIGHT PANEL */}
       {panelOpen ? (
         <aside className="right-drawer">
@@ -827,13 +1034,6 @@ export const App: React.FC = () => {
               onClick={() => setActiveTab("cmd")}
             >
               CMD
-            </button>
-            <button
-              className={`drawer-tab ${activeTab === "chat" ? "active" : ""}`}
-              onClick={() => setActiveTab("chat")}
-              style={{ color: activeTab === "chat" ? "#34d399" : undefined }}
-            >
-              CHAT
             </button>
             <button
               className={`drawer-tab ${activeTab === "meet" ? "active" : ""}`}
@@ -1242,155 +1442,6 @@ export const App: React.FC = () => {
                   ) : null}
                 </div>
               </>
-            ) : null}
-
-            {activeTab === "chat" ? (
-              <div className="chat-shell">
-                <div className="section-hdr">SELECT AGENT (1-ON-1 PRIVATE)</div>
-                <div className="crew-chips">
-                  {agents.map((ag) => (
-                    <button
-                      key={ag.agent_id}
-                      type="button"
-                      className={`crew-chip ${chatAgentId === ag.agent_id ? "selected" : ""}`}
-                      onClick={() => selectAndFocus(ag.agent_id)}
-                    >
-                      <span style={{ color: ag.accent }}>{ag.name}</span>
-                      <span className={`status-dot ${ag.status}`} />
-                    </button>
-                  ))}
-                </div>
-
-                <div className="chat-privacy-banner">
-                  <div className="chat-privacy-top">
-                    <span>
-                      🔒 PRIVATE TO {(activeChatAgent?.name || chatState?.agent_name || "AGENT").toUpperCase()} ONLY
-                    </span>
-                    <button
-                      type="button"
-                      className="px-btn"
-                      style={{ padding: "2px 6px", fontSize: 7.5 }}
-                      disabled={chatBusy}
-                      onClick={() => clearDirectChat(false)}
-                      title="Clear visible chat messages (keeps remembered private rules)"
-                    >
-                      CLEAR
-                    </button>
-                  </div>
-                  <div>
-                    {activeChatAgent?.subtitle || "Studio Specialist"} •{" "}
-                    {chatState?.directives_count ?? 0} private rule
-                    {(chatState?.directives_count ?? 0) === 1 ? "" : "s"} saved
-                    {(chatState?.directives_count ?? 0) > 0 ? (
-                      <>
-                        {" "}
-                        ·{" "}
-                        <button
-                          type="button"
-                          onClick={() => clearDirectChat(true)}
-                          style={{
-                            background: "none",
-                            border: "none",
-                            color: "#fda4af",
-                            cursor: "pointer",
-                            fontSize: 9.5,
-                            textDecoration: "underline",
-                            padding: 0,
-                          }}
-                        >
-                          reset rules
-                        </button>
-                      </>
-                    ) : null}
-                  </div>
-                </div>
-
-                <div className="chat-thread">
-                  {!chatState || chatState.messages.length === 0 ? (
-                    <div style={{ fontSize: 11, color: "#64748b", padding: 6 }}>
-                      Direct private channel with{" "}
-                      <strong style={{ color: activeChatAgent?.accent || "#e2e8f0" }}>
-                        {activeChatAgent?.name || "this agent"}
-                      </strong>
-                      . Only {activeChatAgent?.name || "this agent"} reads messages sent here — give standing
-                      instructions, ask questions, or issue role commands directly.
-                    </div>
-                  ) : (
-                    chatState.messages.map((m) => (
-                      <div
-                        key={m.id}
-                        className={`chat-bubble ${m.sender}`}
-                        style={
-                          m.sender === "agent"
-                            ? { borderLeftColor: activeChatAgent?.accent || "#06b6d4" }
-                            : undefined
-                        }
-                      >
-                        <div className="chat-bubble-meta">
-                          <strong
-                            style={{
-                              color:
-                                m.sender === "owner"
-                                  ? "#93c5fd"
-                                  : activeChatAgent?.accent || "#67e8f9",
-                            }}
-                          >
-                            {m.sender === "owner" ? "YOU" : (activeChatAgent?.name || "AGENT").toUpperCase()}
-                          </strong>
-                          <span>{m.ts?.slice(11, 19)}</span>
-                        </div>
-                        <div>{m.text}</div>
-                        {m.directive_saved ? (
-                          <div className="chat-pill directive">
-                            📌 Saved private rule: {m.directive_saved}
-                          </div>
-                        ) : null}
-                        {m.action_result ? (
-                          <div className="chat-pill action">
-                            ⚡ {m.action_result.type}: {m.action_result.summary}
-                          </div>
-                        ) : null}
-                      </div>
-                    ))
-                  )}
-                  {chatBusy ? (
-                    <div style={{ fontSize: 10.5, color: activeChatAgent?.accent || "#67e8f9", padding: "2px 4px" }}>
-                      ⏳ {activeChatAgent?.name || "Agent"} is reading your private message...
-                    </div>
-                  ) : null}
-                  <div ref={chatEndRef} />
-                </div>
-
-                {chatError ? (
-                  <div style={{ fontSize: 10, color: "#fda4af" }}>{chatError}</div>
-                ) : null}
-
-                <div className="chat-compose">
-                  <textarea
-                    className="chat-textarea"
-                    value={chatInput}
-                    disabled={chatBusy}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        sendDirectChatMessage();
-                      }
-                    }}
-                    placeholder={`Message ${activeChatAgent?.name || "agent"} privately... (Enter to send)`}
-                  />
-                  <button
-                    type="button"
-                    className="px-btn cyan"
-                    disabled={chatBusy || !chatInput.trim()}
-                    onClick={sendDirectChatMessage}
-                  >
-                    {chatBusy
-                      ? `WAITING FOR ${(activeChatAgent?.name || "AGENT").toUpperCase()}...`
-                      : `SEND TO ${(activeChatAgent?.name || "AGENT").toUpperCase()}`}
-                  </button>
-                </div>
-              </div>
             ) : null}
 
             {activeTab === "meet" ? (

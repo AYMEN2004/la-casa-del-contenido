@@ -676,13 +676,85 @@ body,
   align-items: center;
 }
 
+/* Dedicated Collapsible Left Direct Agent Chat Drawer */
+.left-chat-drawer {
+  position: absolute;
+  top: 56px;
+  left: 10px;
+  bottom: 10px;
+  width: 320px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-bg);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--panel-border);
+  box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+}
+
+.left-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  background: #0d1422;
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.left-chat-title {
+  font-family: var(--font-pixel);
+  font-size: 9px;
+  color: #34d399;
+  letter-spacing: 0.4px;
+}
+
+.left-chat-body {
+  padding: 10px;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Compact Bottom-Center Free-Camera Zoom & Navigation Pill */
+.cam-controls-pill {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  background: var(--panel-bg);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--panel-border);
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.72);
+}
+
+.cam-controls-hint {
+  font-size: 9.5px;
+  color: #94a3b8;
+  white-space: nowrap;
+  margin-left: 4px;
+}
+
+@media (max-width: 1480px) {
+  .cam-controls-hint {
+    display: none;
+  }
+}
+
 /* Direct Private Per-Agent Chat Panel */
 .chat-shell {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  height: 100%;
-  min-height: 420px;
+  flex: 1;
+  min-height: 0;
 }
 
 .chat-privacy-banner {
@@ -708,8 +780,7 @@ body,
 
 .chat-thread {
   flex: 1;
-  min-height: 220px;
-  max-height: 410px;
+  min-height: 160px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;

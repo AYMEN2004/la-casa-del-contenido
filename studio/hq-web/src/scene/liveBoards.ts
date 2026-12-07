@@ -15,21 +15,26 @@ export interface LiveBoards {
   tick: (elapsedSec: number, editorWorking: boolean, editorProgress: number) => void;
 }
 
-function makeCanvasTex(w: number, h: number): {
+function makeCanvasTex(w: number, h: number, scale = 3): {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   tex: THREE.CanvasTexture;
+  w: number;
+  h: number;
 } {
   const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = w * scale;
+  canvas.height = h * scale;
   const ctx = canvas.getContext("2d")!;
-  ctx.imageSmoothingEnabled = false;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.imageSmoothingEnabled = true;
   const tex = new THREE.CanvasTexture(canvas);
-  tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 8;
   tex.colorSpace = THREE.SRGBColorSpace;
-  return { canvas, ctx, tex };
+  return { canvas, ctx, tex, w, h };
 }
 
 function statusDotColor(status: string): string {
@@ -70,17 +75,17 @@ export function createLiveBoards(): LiveBoards {
     meetingState: MeetingState | null,
     wsOnline: boolean
   ) => {
-    const { ctx, canvas, tex } = ceo;
+    const { ctx, tex, w, h } = ceo;
     ctx.fillStyle = "#0a101d";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, w, h);
     // Outer frame
     ctx.strokeStyle = "#e11d48";
     ctx.lineWidth = 4;
-    ctx.strokeRect(3, 3, canvas.width - 6, canvas.height - 6);
+    ctx.strokeRect(3, 3, w - 6, h - 6);
 
     // Header bar
     ctx.fillStyle = "#141d31";
-    ctx.fillRect(6, 6, canvas.width - 12, 34);
+    ctx.fillRect(6, 6, w - 12, 34);
     ctx.fillStyle = "#f8fafc";
     ctx.font = "bold 15px monospace";
     ctx.fillText("CEO COMMAND BOARD — LIVE AGENT MONITOR", 16, 28);
@@ -99,10 +104,10 @@ export function createLiveBoards(): LiveBoards {
       ? "ONLINE"
       : "OFFLINE";
     ctx.fillStyle = pillCol;
-    ctx.fillRect(canvas.width - 104, 12, 88, 22);
+    ctx.fillRect(w - 104, 12, 88, 22);
     ctx.fillStyle = "#04070f";
     ctx.font = "bold 12px monospace";
-    ctx.fillText(pillTxt, canvas.width - 92, 27);
+    ctx.fillText(pillTxt, w - 92, 27);
 
     // Column headers
     ctx.fillStyle = "#94a3b8";
@@ -112,13 +117,13 @@ export function createLiveBoards(): LiveBoards {
     ctx.fillText("LIVE ACTIVITY", 222, 56);
 
     ctx.fillStyle = "#1e293b";
-    ctx.fillRect(12, 62, canvas.width - 24, 2);
+    ctx.fillRect(12, 62, w - 24, 2);
 
     const list = agents.length > 0 ? agents : [];
     list.slice(0, 7).forEach((ag, idx) => {
       const y = 80 + idx * 23;
       ctx.fillStyle = idx % 2 === 0 ? "#0f172a" : "#111b2e";
-      ctx.fillRect(12, y - 14, canvas.width - 24, 20);
+      ctx.fillRect(12, y - 14, w - 24, 20);
 
       // Online / status dot
       const dotCol = wsOnline ? statusDotColor(ag.status) : "#475569";
@@ -157,7 +162,7 @@ export function createLiveBoards(): LiveBoards {
     ctx.fillText(
       `ONLINE: ${wsOnline ? list.length : 0}/${list.length}  |  ACTIVE NOW: ${workingCnt}  |  JOBS: ${snapshot?.recent_jobs?.length ?? 0}`,
       16,
-      canvas.height - 10
+      h - 10
     );
 
     tex.needsUpdate = true;
@@ -165,15 +170,15 @@ export function createLiveBoards(): LiveBoards {
 
   // --- 2. BERLIN'S LIVE ANALYTICS & STATS SCREEN (Actual Studio SQLite metrics!) ---
   const drawAdvisorBoard = (snapshot: StudioSnapshot | null, agents: AgentRecord[]) => {
-    const { ctx, canvas, tex } = advisor;
+    const { ctx, tex, w, h } = advisor;
     ctx.fillStyle = "#0e1320";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = "#f59e0b";
     ctx.lineWidth = 4;
-    ctx.strokeRect(3, 3, canvas.width - 6, canvas.height - 6);
+    ctx.strokeRect(3, 3, w - 6, h - 6);
 
     ctx.fillStyle = "#1a1f2e";
-    ctx.fillRect(6, 6, canvas.width - 12, 34);
+    ctx.fillRect(6, 6, w - 12, 34);
     ctx.fillStyle = "#fbbf24";
     ctx.font = "bold 15px monospace";
     ctx.fillText("BERLIN STRATEGY — LIVE CHANNEL STATS", 16, 28);
@@ -270,16 +275,16 @@ export function createLiveBoards(): LiveBoards {
     snapshot: StudioSnapshot | null,
     meetingState: MeetingState | null
   ) => {
-    const { ctx, canvas, tex } = meeting;
+    const { ctx, tex, w, h } = meeting;
     ctx.fillStyle = "#09111f";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, w, h);
     const active = Boolean(meetingState?.active);
     ctx.strokeStyle = active ? "#22d3ee" : "#334155";
     ctx.lineWidth = 4;
-    ctx.strokeRect(3, 3, canvas.width - 6, canvas.height - 6);
+    ctx.strokeRect(3, 3, w - 6, h - 6);
 
     ctx.fillStyle = active ? "#0e2942" : "#121c2e";
-    ctx.fillRect(6, 6, canvas.width - 12, 34);
+    ctx.fillRect(6, 6, w - 12, 34);
     ctx.fillStyle = active ? "#67e8f9" : "#94a3b8";
     ctx.font = "bold 15px monospace";
     ctx.fillText(
@@ -300,7 +305,7 @@ export function createLiveBoards(): LiveBoards {
 
       if (lastTopic) {
         ctx.fillStyle = "#152238";
-        ctx.fillRect(16, 162, canvas.width - 32, 68);
+        ctx.fillRect(16, 162, w - 32, 68);
         ctx.fillStyle = "#38bdf8";
         ctx.font = "bold 11px monospace";
         ctx.fillText("LAST APPROVED BRIEF:", 26, 184);
@@ -327,7 +332,7 @@ export function createLiveBoards(): LiveBoards {
     ctx.fillText(`TOPIC: ${trunc(meetingState?.topic || "Strategy Sync", 48)}`, 16, 58);
 
     ctx.fillStyle = "#1e293b";
-    ctx.fillRect(14, 66, canvas.width - 28, 2);
+    ctx.fillRect(14, 66, w - 28, 2);
 
     const turns = (meetingState?.turns ?? []).slice(-4);
     if (turns.length === 0) {
@@ -339,7 +344,7 @@ export function createLiveBoards(): LiveBoards {
         const y = 90 + i * 40;
         const isLast = i === turns.length - 1;
         ctx.fillStyle = isLast ? "#142640" : "#0e1726";
-        ctx.fillRect(14, y - 16, canvas.width - 28, 34);
+        ctx.fillRect(14, y - 16, w - 28, 34);
         ctx.fillStyle = tr.speaker_accent || "#38bdf8";
         ctx.fillRect(14, y - 16, 4, 34);
 
@@ -356,13 +361,13 @@ export function createLiveBoards(): LiveBoards {
 
   // --- 4. DENVER'S LIVE REMOTION EDITING MONITOR (Animated playhead & live render bar!) ---
   const drawEditorScreen = (elapsedSec: number, working: boolean, progress: number) => {
-    const { ctx, canvas, tex } = editor;
+    const { ctx, tex, w, h } = editor;
     ctx.fillStyle = "#0c0a1d";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, w, h);
 
     // Top bar
     ctx.fillStyle = "#1e1b4b";
-    ctx.fillRect(0, 0, canvas.width, 20);
+    ctx.fillRect(0, 0, w, 20);
     ctx.fillStyle = working ? "#22d3ee" : "#a855f7";
     ctx.font = "bold 10px monospace";
     ctx.fillText(working ? "REMOTION • EDITING LIVE" : "REMOTION • STANDBY", 8, 13);
