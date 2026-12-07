@@ -19,3 +19,4 @@ Read and follow **[AGENT_SETUP.md](AGENT_SETUP.md)**:
 - **NEVER commit** `studio/.env`, `studio/config/channels.json`, `profiles/`, `studio/state/`, `studio/output/`, or `studio/downloads/`.
 - **NEVER bypass logins, CAPTCHAs, or 2FA** — always let the human user log into Chrome via `open-<slug>-login.bat`.
 - **NEVER spend paid API/Flow credits** during setup or testing unless explicitly authorized.
+- **NEVER read or interfere with `studio/state/private_chats/`** — direct 1-on-1 owner-to-agent chats belong strictly to that individual agent's isolated session.

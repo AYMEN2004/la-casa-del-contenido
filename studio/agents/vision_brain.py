@@ -41,6 +41,7 @@ STUDIO_DIR = Path(__file__).resolve().parent.parent
 WORKSPACE_ROOT = STUDIO_DIR.parent
 TEMPLATE_VAULT_ROOT = STUDIO_DIR / "templates" / "obsidian"
 STORYBOARD_ROOT = STUDIO_DIR / "state" / "storyboards"
+PRIVATE_CHATS_DIR = STUDIO_DIR / "state" / "private_chats"
 SESSIONS_PATH = STUDIO_DIR / "state" / "agent_sessions.json"
 ENV_PATH = STUDIO_DIR / ".env"
 DEFAULT_VISION_MODEL = os.environ.get("STUDIO_VISION_MODEL", "gemini-4-hydrogen-medium")
@@ -101,13 +102,27 @@ def _resolve_profile_vault_rel(vault: Path) -> str:
     return "memory/USER-PROFILE.md"
 
 
+def _private_directives_path(agent_key: str) -> Path:
+    return PRIVATE_CHATS_DIR / f"{agent_key}_directives.md"
+
+
 def _role_vault_files(agent_key: str, vault: Path | None = None) -> list[str]:
     v = vault or _vault_root()
     ch_rel = _resolve_channel_vault_rel(v)
     prof_rel = _resolve_profile_vault_rel(v)
     mapping: dict[str, list[str]] = {
+        "professor": [
+            "studio/agents/professor-ceo-bible.md",
+            ch_rel,
+            prof_rel,
+        ],
         "berlin": [
             "studio/agents/berlin-strategist-bible.md",
+            ch_rel,
+            prof_rel,
+        ],
+        "nairobi": [
+            "studio/agents/nairobi-flow-bible.md",
             ch_rel,
             prof_rel,
         ],
@@ -119,6 +134,11 @@ def _role_vault_files(agent_key: str, vault: Path | None = None) -> list[str]:
         "denver": [
             "studio/agents/denver-editor-bible.md",
             "studio/references/ranking-shorts-spec.md",
+            ch_rel,
+            prof_rel,
+        ],
+        "helsinki": [
+            "studio/agents/helsinki-publisher-bible.md",
             ch_rel,
             prof_rel,
         ],
@@ -165,7 +185,7 @@ def _compute_role_vault_hash(agent_key: str) -> str:
 
 
 def _load_role_context_bundle(agent_key: str) -> str:
-    """Concatenate role-scoped vault files for stateless backends (`codex` / `gemini_api`)."""
+    """Concatenate ONLY this agent's role-scoped vault files + its own private directives (strictly isolated)."""
     vault = _vault_root()
     chunks: list[str] = []
     for rel in _role_vault_files(agent_key, vault):
@@ -175,6 +195,11 @@ def _load_role_context_bundle(agent_key: str) -> str:
         if fp.exists():
             txt = fp.read_text(encoding="utf-8", errors="replace").strip()
             chunks.append(f"=== {rel} ===\n{txt[:4800]}")
+    priv_dir = _private_directives_path(agent_key)
+    if priv_dir.exists():
+        ptxt = priv_dir.read_text(encoding="utf-8", errors="replace").strip()
+        if ptxt:
+            chunks.append(f"=== PRIVATE OWNER DIRECTIVES (FOR {agent_key.upper()} ONLY) ===\n{ptxt[:4000]}")
     return "\n\n".join(chunks)
 
 
@@ -585,20 +610,37 @@ def ensure_agent_onboarded(
         return rec
 
     role_labels = {
+        "professor": "The Professor (CEO & Studio Orchestrator)",
         "berlin": "Berlin (Head Content Strategist & Pre-Production War Room Chair)",
+        "nairobi": "Nairobi (External Google Flow AI Studio — Omni & Nano Banana)",
         "rio": "Rio (Viral Clip Scout — TikTok & Instagram ONLY)",
         "denver": "Denver (Remotion Short-Form Video Editor)",
+        "helsinki": "Helsinki (Multi-Platform Publisher — YouTube Shorts, TikTok, IG & FB Reels)",
         "tokyo": "Tokyo (Dedicated Skill Scout & Ecosystem Vetting Specialist via find-skills)",
     }
     role_label = role_labels[agent_key]
     paths = [str(vault / rel) for rel in role_files if (vault / rel).exists()]
+    # Fallback to bundled template bibles if a custom vault hasn't copied a specific bible yet
+    if not paths:
+        paths = [str(TEMPLATE_VAULT_ROOT / rel) for rel in role_files if (TEMPLATE_VAULT_ROOT / rel).exists()]
     file_bullets = "\n".join(f"- {p}" for p in paths)
+
+    priv_block = ""
+    priv_path = _private_directives_path(agent_key)
+    if priv_path.exists():
+        ptxt = priv_path.read_text(encoding="utf-8", errors="replace").strip()
+        if ptxt:
+            priv_block = (
+                f"\nPRIVATE OWNER DIRECTIVES (STRICTLY FOR {agent_key.upper()} ONLY — NEVER SHARED WITH OTHER AGENTS):\n"
+                f"{ptxt[:3200]}\n"
+            )
 
     onboarding_prompt = (
         f"ONE-TIME ONBOARDING — You are now permanently initialized as {role_label}.\n"
         f"You have direct read access to the studio knowledge vault at: {vault}\n\n"
         "Read ONLY these role-relevant documents ONCE right now to build your permanent knowledge of the owner's taste, rules, and standards:\n"
-        f"{file_bullets}\n\n"
+        f"{file_bullets}\n"
+        f"{priv_block}\n"
         "IMPORTANT:\n"
         "- Do NOT edit any files or run shell commands.\n"
         "- Internalize these rules so on all future resumed tasks you ALREADY know how to do your job without re-reading the vault (unless told a new channel spec was added).\n"
@@ -1018,11 +1060,73 @@ def tokyo_vet_skills(
     return res
 
 
+def direct_agent_chat_turn(
+    agent_key: str,
+    owner_message: str,
+    *,
+    role_actions_help: str,
+    recent_history: list[dict[str, Any]] | None = None,
+    model: str = DEFAULT_VISION_MODEL,
+) -> dict[str, Any]:
+    """
+    STRICTLY PRIVATE 1-ON-1 CHAT WITH A SINGLE SPECIALIST AGENT.
+    Resumes ONLY `agent_key`'s own isolated session (`agent_sessions.json[agent_key]`).
+    No other agent or orchestrator reads or interferes with this conversation!
+    """
+    backend = detect_backend()
+    # For stateless backends (codex/gemini_api), include the agent's own recent private turns so continuity works!
+    hist_block = ""
+    if backend in ("codex", "gemini_api") and recent_history:
+        lines = []
+        for m in recent_history[-8:]:
+            who = "Owner" if m.get("sender") == "owner" else agent_key.title()
+            lines.append(f"{who}: {str(m.get('text') or '')[:500]}")
+        hist_block = "\nRECENT PRIVATE CHAT HISTORY (WITH YOU ONLY):\n" + "\n".join(lines) + "\n"
+
+    task_prompt = (
+        f"PRIVATE 1-ON-1 DIRECT MESSAGE FROM THE STUDIO OWNER TO YOU ({agent_key.upper()}) ONLY.\n"
+        "No other agent can see this message. Stay strictly in your character and role boundaries.\n"
+        f"Your allowed executable actions (ONLY emit an `action` if the owner explicitly commands it right now; otherwise `action: null`):\n{role_actions_help}\n"
+        f"{hist_block}\n"
+        f"OWNER MESSAGE:\n{owner_message}\n\n"
+        "RULES:\n"
+        "- Do NOT edit files or run shell commands yourself.\n"
+        "- Reply directly, concisely, and naturally as yourself to the owner.\n"
+        "- If the owner gives you a standing preference, rule, or command to remember for future jobs (e.g. 'from now on...', 'always...', 'never...', 'for the next video...'), write a crisp 1-sentence summary into `remember_directive` so it is permanently saved to YOUR private directives file (otherwise set `remember_directive` to null).\n"
+        "- Return ONLY valid JSON:\n"
+        '{"reply": str, "remember_directive": str | null, "action": {"type": str, "params": object} | null}'
+    )
+
+    data, rec = _invoke_specialist_json(agent_key, task_prompt, model=model, timeout_sec=100)
+    reply_text = str(data.get("reply") or "").strip() or "Understood."
+    remember = data.get("remember_directive")
+    if isinstance(remember, str):
+        remember = remember.strip() or None
+    else:
+        remember = None
+    action = data.get("action") if isinstance(data.get("action"), dict) else None
+
+    return {
+        "ok": True,
+        "agent_key": agent_key,
+        "backend": rec.get("backend") or backend,
+        "session_id": rec.get("conversation_id"),
+        "session_turns": rec.get("turns"),
+        "reply": reply_text,
+        "remember_directive": remember,
+        "action": action,
+    }
+
+
 def main() -> int:
     import argparse
 
-    parser = argparse.ArgumentParser(description="Onboard & inspect persistent Obsidian-connected Berlin, Rio, Denver & Tokyo sessions.")
-    parser.add_argument("--onboard", choices=["all", "berlin", "rio", "denver", "tokyo"], default=None)
+    parser = argparse.ArgumentParser(description="Onboard & inspect persistent Obsidian-connected studio agent sessions.")
+    parser.add_argument(
+        "--onboard",
+        choices=["all", "professor", "berlin", "nairobi", "rio", "denver", "helsinki", "tokyo"],
+        default=None,
+    )
     parser.add_argument("--status", action="store_true", help="Print active backend, vault root, and cached sessions (0 tokens)")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--model", default=DEFAULT_VISION_MODEL)

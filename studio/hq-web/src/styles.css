@@ -675,3 +675,122 @@ body,
   gap: 6px;
   align-items: center;
 }
+
+/* Direct Private Per-Agent Chat Panel */
+.chat-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 420px;
+}
+
+.chat-privacy-banner {
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  padding: 6px 8px;
+  font-size: 10px;
+  color: #a7f3d0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.chat-privacy-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-pixel);
+  font-size: 8px;
+  color: #34d399;
+}
+
+.chat-thread {
+  flex: 1;
+  min-height: 220px;
+  max-height: 410px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 6px;
+  background: #070c17;
+  border: 1px solid #1e293b;
+}
+
+.chat-bubble {
+  max-width: 92%;
+  padding: 7px 9px;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chat-bubble.owner {
+  align-self: flex-end;
+  background: #172554;
+  border: 1px solid #3b82f6;
+  color: #eff6ff;
+}
+
+.chat-bubble.agent {
+  align-self: flex-start;
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-left-width: 3px;
+  color: #e2e8f0;
+}
+
+.chat-bubble-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 9px;
+  color: #94a3b8;
+  margin-bottom: 3px;
+}
+
+.chat-pill {
+  margin-top: 5px;
+  padding: 3px 6px;
+  font-size: 9.5px;
+  border-radius: 2px;
+}
+
+.chat-pill.directive {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.5);
+  color: #6ee7b7;
+}
+
+.chat-pill.action {
+  background: rgba(6, 182, 212, 0.16);
+  border: 1px solid rgba(6, 182, 212, 0.5);
+  color: #67e8f9;
+}
+
+.chat-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chat-textarea {
+  width: 100%;
+  min-height: 54px;
+  max-height: 120px;
+  resize: vertical;
+  background: #0b1120;
+  border: 1px solid #334155;
+  color: #f8fafc;
+  padding: 7px 8px;
+  font-size: 11px;
+  font-family: inherit;
+}
+
+.chat-textarea:focus {
+  outline: none;
+  border-color: var(--cyan);
+}

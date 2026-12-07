@@ -35,6 +35,7 @@ WEB_DIST_DIR = STUDIO_DIR / "hq-web" / "dist"
 OUTPUT_DIR = STUDIO_DIR / "output"
 
 sys.path.insert(0, str(AGENTS_DIR))
+from agent_chat import clear_private_chat, get_private_chat, send_private_chat  # noqa: E402
 from bus import EVENTS_PATH, StudioBus, get_default_channel_slug, load_studio_config  # noqa: E402
 from scheduler import (  # noqa: E402
     compute_due_channels,
@@ -452,6 +453,14 @@ class SchedulerUpdateRequest(BaseModel):
     notify_telegram: bool | None = None
 
 
+class DirectChatRequest(BaseModel):
+    message: str
+
+
+class DirectChatClearRequest(BaseModel):
+    clear_directives: bool = False
+
+
 @app.get("/api/snapshot")
 async def api_snapshot() -> dict[str, Any]:
     return build_full_snapshot()
@@ -604,6 +613,39 @@ async def api_scheduler_emergency_stop() -> JSONResponse:
     scheduler_running = False
     await ws_manager.broadcast(build_full_snapshot())
     return JSONResponse({"ok": True, "killed_pid": killed_pid or sched_killed, "scheduler": get_scheduler_snapshot()})
+
+
+@app.get("/api/agents/{agent_id}/chat")
+async def api_agent_chat_get(agent_id: str) -> JSONResponse:
+    """Strictly isolated private chat history for ONE agent only."""
+    try:
+        return JSONResponse(get_private_chat(agent_id))
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+
+@app.post("/api/agents/{agent_id}/chat")
+async def api_agent_chat_send(agent_id: str, req: DirectChatRequest) -> JSONResponse:
+    """Send a private direct message/command ONLY to `agent_id`'s own isolated session."""
+    msg = (req.message or "").strip()
+    if not msg:
+        return JSONResponse({"ok": False, "error": "Enter a message first."}, status_code=400)
+    try:
+        res = await asyncio.to_thread(send_private_chat, agent_id, msg)
+        return JSONResponse(res)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)[:300]}, status_code=500)
+
+
+@app.post("/api/agents/{agent_id}/chat/clear")
+async def api_agent_chat_clear(agent_id: str, req: DirectChatClearRequest | None = None) -> JSONResponse:
+    try:
+        clear_dir = bool(req.clear_directives) if req else False
+        return JSONResponse(clear_private_chat(agent_id, clear_directives=clear_dir))
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
 
 
 @app.get("/api/tokyo/skills")

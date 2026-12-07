@@ -170,6 +170,28 @@ export interface ProjectedLabel {
   visible: boolean;
 }
 
+export interface DirectChatMessage {
+  id: string;
+  sender: "owner" | "agent";
+  text: string;
+  ts: string;
+  directive_saved?: string | null;
+  action_result?: {
+    type: string;
+    ok: boolean;
+    summary: string;
+  } | null;
+}
+
+export interface DirectChatState {
+  agent_key: string;
+  agent_name: string;
+  messages: DirectChatMessage[];
+  directives_count: number;
+  session_active: boolean;
+  session_turns: number;
+}
+
 export type CameraPreset =
   | "overview"
   | "professor"
