@@ -22,7 +22,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -66,12 +66,26 @@ def log_scheduler(message: str) -> Path:
 # Config & State Loaders (Safe Defaults)
 # ---------------------------------------------------------------------------
 
+def compute_next_run_date(run_time: str, now: datetime | None = None) -> str:
+    """
+    Return the NEXT strictly-future local date (`YYYY-MM-DD`) when `run_time` (`HH:MM`) will occur.
+    Guarantees that toggling mode or saving a schedule in the Daily Automation panel NEVER triggers
+    an immediate run — only Dispatch panel buttons launch production immediately!
+    """
+    now_dt = now or datetime.now()
+    cur_hm = now_dt.strftime("%H:%M")
+    if run_time > cur_hm:
+        return now_dt.strftime("%Y-%m-%d")
+    return (now_dt + timedelta(days=1)).strftime("%Y-%m-%d")
+
+
 def default_scheduler_config() -> dict[str, Any]:
     cfg = load_studio_config()
     enabled = [c["slug"] for c in cfg.get("channels", []) if c.get("enabled", True)] or ["channel1"]
     return {
         "mode": "manual_only",       # "manual_only" | "semi_daily" | "drafts_daily"
         "run_time": "09:00",         # Local PC HH:MM (24-hour)
+        "start_date": None,          # Earliest local YYYY-MM-DD eligible to run (prevents immediate launch on toggle)
         "channels": enabled,
         "with_meeting": True,        # Run Berlin's real Pre-Production Strategy Meeting first
         "max_retries": 2,
@@ -100,6 +114,10 @@ def load_scheduler_config() -> dict[str, Any]:
 
 def save_scheduler_config(patch: dict[str, Any]) -> dict[str, Any]:
     cur = load_scheduler_config()
+    prev_mode = cur.get("mode", "manual_only")
+    prev_time = cur.get("run_time", "09:00")
+    prev_kill = bool(cur.get("kill_switch", False))
+
     if "mode" in patch:
         m = str(patch["mode"]).strip().lower()
         if m not in VALID_MODES:
@@ -126,9 +144,24 @@ def save_scheduler_config(patch: dict[str, Any]) -> dict[str, Any]:
     if "notify_telegram" in patch:
         cur["notify_telegram"] = bool(patch["notify_telegram"])
 
+    # Arm `start_date` to the NEXT strictly-future occurrence whenever enabling/changing schedule
+    # so clicking SEMI DAILY / SAFE DRAFTS DAILY / SAVE NEVER launches production immediately!
+    if cur["mode"] == "manual_only" or cur.get("kill_switch"):
+        cur["start_date"] = None
+    elif (
+        cur["mode"] != prev_mode
+        or cur["run_time"] != prev_time
+        or (prev_kill and not cur.get("kill_switch"))
+        or not cur.get("start_date")
+    ):
+        cur["start_date"] = compute_next_run_date(cur["run_time"])
+
     cur["updated_at"] = datetime.now().isoformat(timespec="seconds")
     _atomic_write_json(CONFIG_PATH, cur)
-    log_scheduler(f"Config updated: mode={cur['mode']} run_time={cur['run_time']} kill_switch={cur['kill_switch']} channels={cur['channels']}")
+    log_scheduler(
+        f"Config updated: mode={cur['mode']} run_time={cur['run_time']} "
+        f"start_date={cur.get('start_date')} kill_switch={cur['kill_switch']} channels={cur['channels']}"
+    )
     return cur
 
 
@@ -181,6 +214,11 @@ def compute_due_channels(
     today = now_dt.strftime("%Y-%m-%d")
     cur_hm = now_dt.strftime("%H:%M")
     target_hm = str(cfg.get("run_time") or "09:00")
+    start_date = str(cfg.get("start_date") or "").strip()
+
+    # Never trigger before the armed `start_date` (prevents immediate launch when toggling mode!)
+    if start_date and today < start_date:
+        return []
 
     if cur_hm < target_hm:
         return []
@@ -225,20 +263,75 @@ def _pid_alive(pid: int) -> bool:
         return False
 
 
+def _read_lock() -> dict[str, Any] | None:
+    if not LOCK_PATH.exists():
+        return None
+    try:
+        data = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def cleanup_stale_lock_if_dead() -> bool:
+    """Clear stale `scheduler.lock` and stale `active_run` if no live scheduled process owns it."""
+    lock = _read_lock()
+    if lock is not None:
+        owner_pid = int(lock.get("pid", 0) or 0)
+        child_pid = int(lock.get("child_pid", 0) or 0)
+        # If child_pid was recorded, check child_pid; otherwise check owner_pid
+        alive = _pid_alive(child_pid) if child_pid > 0 else _pid_alive(owner_pid)
+        if alive:
+            return False
+        release_lock()
+
+    state = load_scheduler_state()
+    if state.get("active_run") is not None and not LOCK_PATH.exists():
+        state["active_run"] = None
+        save_scheduler_state(state)
+    return True
+
+
 def acquire_lock(channel_slug: str) -> bool:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+    cleanup_stale_lock_if_dead()
     if LOCK_PATH.exists():
-        try:
-            data = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
-            if _pid_alive(int(data.get("pid", 0))):
-                return False
-        except Exception:
-            pass
+        return False
     _atomic_write_json(
         LOCK_PATH,
-        {"pid": os.getpid(), "channel": channel_slug, "acquired_at": datetime.now().isoformat(timespec="seconds")},
+        {"pid": os.getpid(), "child_pid": 0, "channel": channel_slug, "acquired_at": datetime.now().isoformat(timespec="seconds")},
     )
     return True
+
+
+def _update_lock_child_pid(child_pid: int) -> None:
+    lock = _read_lock()
+    if lock is not None:
+        lock["child_pid"] = child_pid
+        _atomic_write_json(LOCK_PATH, lock)
+
+
+def stop_active_scheduled_run() -> int | None:
+    """Terminate any running scheduler child subprocess and cleanly clear lock & active_run."""
+    lock = _read_lock()
+    killed: int | None = None
+    if lock:
+        child_pid = int(lock.get("child_pid", 0) or 0)
+        if child_pid > 0 and _pid_alive(child_pid):
+            try:
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/PID", str(child_pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+                else:
+                    os.kill(child_pid, 15)
+                killed = child_pid
+            except Exception:
+                pass
+    release_lock()
+    state = load_scheduler_state()
+    if state.get("active_run") is not None:
+        state["active_run"] = None
+        save_scheduler_state(state)
+    return killed
 
 
 def release_lock() -> None:
@@ -321,9 +414,16 @@ def run_scheduled_channel(channel_slug: str, cfg: dict[str, Any] | None = None) 
         "error": None,
     }
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        _update_lock_child_pid(proc.pid)
+        try:
+            stdout_raw, stderr_raw = proc.communicate(timeout=timeout_sec)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise
         report: dict[str, Any] = {}
-        out_txt = (proc.stdout or "").strip()
+        out_txt = (stdout_raw or "").strip()
         brace = out_txt.rfind("{")
         if brace != -1:
             try:
@@ -337,7 +437,7 @@ def run_scheduled_channel(channel_slug: str, cfg: dict[str, Any] | None = None) 
         result_rec["title"] = report.get("title")
         result_rec["output_mp4"] = (report.get("editor") or {}).get("output_mp4")
         if not ok:
-            result_rec["error"] = report.get("error") or (proc.stderr or out_txt)[-300:] or f"Exit code {proc.returncode}"
+            result_rec["error"] = report.get("error") or (stderr_raw or out_txt)[-300:] or f"Exit code {proc.returncode}"
     except subprocess.TimeoutExpired:
         result_rec["elapsed_sec"] = round(time.time() - t0, 1)
         result_rec["error"] = f"Timed out after {cfg.get('timeout_min', 25)} minutes"
@@ -383,19 +483,40 @@ def run_scheduled_channel(channel_slug: str, cfg: dict[str, Any] | None = None) 
 
 
 def get_scheduler_snapshot() -> dict[str, Any]:
+    cleanup_stale_lock_if_dead()
     cfg = load_scheduler_config()
     state = load_scheduler_state()
     now = datetime.now()
     today = now.strftime("%Y-%m-%d")
+    tomorrow = (now + timedelta(days=1)).strftime("%Y-%m-%d")
     due = compute_due_channels(cfg, state, now)
     done_today = {
         ch: (state.get("completed_date_by_channel") or {}).get(ch) == today
         for ch in cfg.get("channels") or []
     }
+    mode = cfg.get("mode", "manual_only")
+    rt = cfg.get("run_time", "09:00")
+    start_date = str(cfg.get("start_date") or "").strip()
+
+    if mode == "manual_only" or cfg.get("kill_switch"):
+        next_label = "Auto-schedule paused"
+    elif state.get("active_run"):
+        next_label = f"Running: {state['active_run'].get('channel')}"
+    elif all(done_today.values()) and done_today:
+        next_label = f"Done today ✅ • Next: Tomorrow {rt}"
+    elif start_date and today < start_date:
+        day_lbl = "Tomorrow" if start_date == tomorrow else start_date
+        next_label = f"Next run: {day_lbl} at {rt}"
+    elif now.strftime("%H:%M") < rt:
+        next_label = f"Next run: Today at {rt}"
+    else:
+        next_label = f"Scheduled daily at {rt}"
+
     return {
         "config": cfg,
         "today": today,
         "now_time": now.strftime("%H:%M"),
+        "next_run_label": next_label,
         "due_now": due,
         "done_today": done_today,
         "locked": LOCK_PATH.exists(),

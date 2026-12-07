@@ -105,6 +105,7 @@ export interface SchedulerSnapshot {
   config: {
     mode: SchedulerMode;
     run_time: string;
+    start_date?: string | null;
     channels: string[];
     with_meeting: boolean;
     max_retries: number;
@@ -115,6 +116,7 @@ export interface SchedulerSnapshot {
   };
   today: string;
   now_time: string;
+  next_run_label?: string;
   due_now: string[];
   done_today: Record<string, boolean>;
   locked: boolean;

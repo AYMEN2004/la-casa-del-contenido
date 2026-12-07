@@ -43,6 +43,7 @@ from scheduler import (  # noqa: E402
     load_scheduler_state,
     run_scheduled_channel,
     save_scheduler_config,
+    stop_active_scheduled_run,
 )
 
 def get_crew_roster() -> dict[str, dict[str, Any]]:
@@ -592,15 +593,17 @@ async def api_scheduler_update(req: SchedulerUpdateRequest) -> JSONResponse:
 
 @app.post("/api/scheduler/stop")
 async def api_scheduler_emergency_stop() -> JSONResponse:
-    """Emergency Kill Switch: disables daily schedule AND stops any active CEO pipeline subprocess."""
-    global active_run_proc
+    """Emergency Kill Switch: disables daily schedule AND stops any active CEO or scheduled subprocess."""
+    global active_run_proc, scheduler_running
     save_scheduler_config({"kill_switch": True, "mode": "manual_only"})
     killed_pid = None
     if active_run_proc is not None and active_run_proc.poll() is None:
         killed_pid = active_run_proc.pid
         active_run_proc.terminate()
+    sched_killed = stop_active_scheduled_run()
+    scheduler_running = False
     await ws_manager.broadcast(build_full_snapshot())
-    return JSONResponse({"ok": True, "killed_pid": killed_pid, "scheduler": get_scheduler_snapshot()})
+    return JSONResponse({"ok": True, "killed_pid": killed_pid or sched_killed, "scheduler": get_scheduler_snapshot()})
 
 
 @app.get("/api/tokyo/skills")

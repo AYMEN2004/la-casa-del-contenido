@@ -489,13 +489,14 @@ export const App: React.FC = () => {
         const cfg = data.scheduler.config;
         setSchedTime(cfg.run_time);
         setSchedMeeting(Boolean(cfg.with_meeting));
+        const nextLbl = data.scheduler.next_run_label || "";
         const lbl =
           cfg.mode === "drafts_daily"
-            ? `Safe Drafts Daily @ ${cfg.run_time}`
+            ? `Safe Drafts Daily (${nextLbl})`
             : cfg.mode === "semi_daily"
-            ? `Semi Production Daily @ ${cfg.run_time}`
+            ? `Semi Daily (${nextLbl})`
             : "Manual / On-Demand Only";
-        setSchedToast(`Saved: ${lbl}`);
+        setSchedToast(`Scheduled: ${lbl}`);
       }
     } catch (err) {
       setSchedToast(String(err));
@@ -1085,6 +1086,8 @@ export const App: React.FC = () => {
                     <span>
                       {schedSnap?.active_run
                         ? `Running: ${schedSnap.active_run.channel}`
+                        : schedSnap?.next_run_label
+                        ? schedSnap.next_run_label
                         : schedSnap?.done_today?.[primarySlug]
                         ? `Today (${schedSnap.today}): Done ✅`
                         : schedSnap?.config.mode === "manual_only"
