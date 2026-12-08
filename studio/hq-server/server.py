@@ -249,6 +249,12 @@ def list_rendered_videos() -> list[dict[str, Any]]:
 
 def build_full_snapshot() -> dict[str, Any]:
     bus = StudioBus()
+    running = active_run_proc is not None and active_run_proc.poll() is None
+    if not running and not scheduler_running:
+        try:
+            bus.reconcile_stale_jobs()
+        except Exception:
+            pass
     snap = bus.get_snapshot()
     cfg = load_studio_config()
 
@@ -382,6 +388,10 @@ async def scheduler_tick_loop() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global telegram_bot_proc
+    try:
+        StudioBus().reconcile_stale_jobs()
+    except Exception:
+        pass
     task = asyncio.create_task(tail_events_loop())
     sched_task = asyncio.create_task(scheduler_tick_loop())
     if _has_telegram_token():

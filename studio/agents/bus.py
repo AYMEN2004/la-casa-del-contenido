@@ -15,7 +15,9 @@ Org Hierarchy enforced across all telemetry & 3D Pixel-Art HQ stations:
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import subprocess
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -390,6 +392,70 @@ class StudioBus:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
             return dict(row) if row else None
+
+    @staticmethod
+    def _pid_alive(pid: int) -> bool:
+        if pid <= 0:
+            return False
+        if os.name == "nt":
+            try:
+                out = subprocess.check_output(
+                    ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                )
+                return str(pid) in out
+            except Exception:
+                return False
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+
+    def _has_active_pipeline_lock(self) -> bool:
+        lock_path = self.db_path.parent / "scheduler.lock"
+        if not lock_path.exists():
+            return False
+        try:
+            data = json.loads(lock_path.read_text(encoding="utf-8"))
+        except Exception:
+            return False
+        if not isinstance(data, dict):
+            return False
+        owner_pid = int(data.get("pid", 0) or 0)
+        child_pid = int(data.get("child_pid", 0) or 0)
+        target_pid = child_pid if child_pid > 0 else owner_pid
+        return self._pid_alive(target_pid)
+
+    def reconcile_stale_jobs(self, max_age_sec: int = 3600) -> int:
+        """Transition orphaned 'running' jobs older than `max_age_sec` to 'interrupted'."""
+        if self._has_active_pipeline_lock():
+            return 0
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=max(0, int(max_age_sec)))
+        now_ts = utc_now()
+        reason = "Marked interrupted: stale running job exceeded timeout"
+        reconciled = 0
+        with self._connect() as conn:
+            rows = conn.execute("SELECT job_id, updated_at FROM jobs WHERE status='running'").fetchall()
+            for r in rows:
+                raw_ts = (r["updated_at"] or "").strip()
+                if not raw_ts:
+                    continue
+                try:
+                    dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    continue
+                if dt <= cutoff:
+                    cur = conn.execute(
+                        "UPDATE jobs SET status='interrupted', paused_reason=?, updated_at=? WHERE job_id=? AND status='running'",
+                        (reason, now_ts, r["job_id"]),
+                    )
+                    reconciled += cur.rowcount
+        return reconciled
 
     # --- Anti-duplicate & vision-rejected clip ledger ---
     def is_clip_used(self, channel_id: str, clip_uid: str) -> bool:
