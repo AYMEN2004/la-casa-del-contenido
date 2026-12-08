@@ -369,6 +369,31 @@ def _notify_telegram_if_configured(summary_text: str, mp4_path: Path | None = No
 # Execute Scheduled Channel Production (Always Safe: Semi OR Safe Drafts ONLY!)
 # ---------------------------------------------------------------------------
 
+def _extract_report_json(out_txt: str) -> dict[str, Any]:
+    """Extract the complete top-level JSON report dict containing 'ok' or 'title' from stdout."""
+    if not out_txt:
+        return {}
+    decoder = json.JSONDecoder()
+    best: dict[str, Any] = {}
+    pos = 0
+    n = len(out_txt)
+    while pos < n:
+        brace = out_txt.find("{", pos)
+        if brace == -1:
+            break
+        try:
+            obj, end_pos = decoder.raw_decode(out_txt, brace)
+        except json.JSONDecodeError:
+            pos = brace + 1
+            continue
+        if isinstance(obj, dict) and ("ok" in obj or "title" in obj):
+            best = obj
+            pos = end_pos
+        else:
+            pos = brace + 1
+    return best
+
+
 def run_scheduled_channel(channel_slug: str, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     cfg = cfg or load_scheduler_config()
     mode = cfg.get("mode", "semi_daily")
@@ -422,14 +447,8 @@ def run_scheduled_channel(channel_slug: str, cfg: dict[str, Any] | None = None) 
             proc.kill()
             proc.communicate()
             raise
-        report: dict[str, Any] = {}
         out_txt = (stdout_raw or "").strip()
-        brace = out_txt.rfind("{")
-        if brace != -1:
-            try:
-                report = json.loads(out_txt[brace:])
-            except Exception:
-                pass
+        report = _extract_report_json(out_txt)
         ok = proc.returncode == 0 and bool(report.get("ok", proc.returncode == 0))
         result_rec["ok"] = ok
         result_rec["returncode"] = proc.returncode
@@ -437,7 +456,8 @@ def run_scheduled_channel(channel_slug: str, cfg: dict[str, Any] | None = None) 
         result_rec["title"] = report.get("title")
         result_rec["output_mp4"] = (report.get("editor") or {}).get("output_mp4")
         if not ok:
-            result_rec["error"] = report.get("error") or (stderr_raw or out_txt)[-300:] or f"Exit code {proc.returncode}"
+            fallback_err = (stderr_raw or "").strip() or out_txt
+            result_rec["error"] = report.get("error") or fallback_err[-300:] or f"Exit code {proc.returncode}"
     except subprocess.TimeoutExpired:
         result_rec["elapsed_sec"] = round(time.time() - t0, 1)
         result_rec["error"] = f"Timed out after {cfg.get('timeout_min', 25)} minutes"
