@@ -27,7 +27,7 @@ export const App: React.FC = () => {
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
   const [meeting, setMeeting] = useState<MeetingState | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"cmd" | "meet" | "rd" | "skills" | "feed" | "videos">("cmd");
+  const [activeTab, setActiveTab] = useState<"cmd" | "meet" | "rd" | "feed" | "videos">("cmd");
   const [camPreset, setCamPreset] = useState<CameraPreset>("overview");
   const [retroPixel, setRetroPixel] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
@@ -67,32 +67,29 @@ export const App: React.FC = () => {
   const [chatError, setChatError] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
-  // Palermo (Systems Engineer / Harness² R&D) interactive state
+  // Palermo (Systems Engineer / Harness² R&D + On-Demand Ecosystem Lookup)
   const [rdStore, setRdStore] = useState<RdStore | null>(null);
   const [rdFocus, setRdFocus] = useState("");
   const [rdCustomTitle, setRdCustomTitle] = useState("");
   const [rdCustomGoal, setRdCustomGoal] = useState("");
   const [rdBusy, setRdBusy] = useState(false);
   const [rdToast, setRdToast] = useState<string | null>(null);
-
-  // Tokyo (Skill Scout) interactive panel state
-  const [tokyoNeed, setTokyoNeed] = useState("");
-  const [tokyoBusy, setTokyoBusy] = useState(false);
-  const [tokyoToast, setTokyoToast] = useState<string | null>(null);
+  const [ecoNeed, setEcoNeed] = useState("");
   const [installedSkills, setInstalledSkills] = useState<Array<{ name: string; folder: string; description: string }>>([]);
-  const [tokyoResult, setTokyoResult] = useState<{
+  const [ecoResult, setEcoResult] = useState<{
     need?: string;
     verdict?: string;
     best_pick?: string;
-    candidates_scanned?: number;
-    already_installed_matches?: Array<{ name: string; why: string }>;
+    skills_sh_scanned?: number;
+    github_scanned?: number;
     recommended_skills?: Array<{
+      source?: string;
       package: string;
-      installs: string;
-      url: string;
-      install_cmd: string;
+      popularity?: string;
+      url?: string;
+      install_cmd?: string;
       why_it_fits_our_project: string;
-      risks_or_caveats: string;
+      risks_or_caveats?: string;
     }>;
   } | null>(null);
 
@@ -521,31 +518,20 @@ export const App: React.FC = () => {
     }
   };
 
-  const loadTokyoSkills = async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/tokyo/skills`);
-      if (res.ok) {
-        const data = await res.json();
-        setInstalledSkills(data.installed || []);
-        if (data.last_scout) setTokyoResult(data.last_scout);
-      }
-    } catch {
-      // ignore offline
-    }
-  };
-
-  useEffect(() => {
-    if (activeTab === "skills") {
-      loadTokyoSkills();
-    }
-  }, [activeTab]);
-
   const loadRdProposals = async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/rd/proposals`);
-      if (res.ok) {
-        const data = await res.json();
+      const [pRes, eRes] = await Promise.all([
+        fetch(`${API_BASE}/api/rd/proposals`),
+        fetch(`${API_BASE}/api/rd/ecosystem`),
+      ]);
+      if (pRes.ok) {
+        const data = await pRes.json();
         if (data.store) setRdStore(data.store);
+      }
+      if (eRes.ok) {
+        const ed = await eRes.json();
+        setInstalledSkills(ed.installed || []);
+        if (ed.last_lookup) setEcoResult(ed.last_lookup);
       }
     } catch {
       /* ignore */
@@ -649,55 +635,57 @@ export const App: React.FC = () => {
     }
   };
 
-  const triggerTokyoScout = async () => {
-    const q = tokyoNeed.trim();
+  const triggerRdEcosystem = async () => {
+    const q = ecoNeed.trim();
     if (!q) {
-      setTokyoToast("Tell Tokyo what skill or capability you need.");
+      setRdToast("Enter a capability for Palermo to check on skills.sh & GitHub.");
       return;
     }
-    setTokyoBusy(true);
-    setTokyoToast("Tokyo is searching skills.sh & vetting via Obsidian...");
-    applyCamera("tokyo");
+    setRdBusy(true);
+    setRdToast("Palermo is checking local skills, skills.sh & GitHub...");
+    applyCamera("rd");
     try {
-      const res = await fetch(`${API_BASE}/api/tokyo/scout`, {
+      const res = await fetch(`${API_BASE}/api/rd/ecosystem`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ need: q }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        setTokyoToast(data.error || "Tokyo scout failed");
+        setRdToast(data.error || "Ecosystem lookup failed");
       } else {
-        setTokyoResult(data);
-        setTokyoToast(`Tokyo scanned ${data.candidates_scanned ?? 0} skills -> Best pick: ${data.best_pick || "none"}`);
+        setEcoResult(data);
+        setRdToast(
+          `Checked skills.sh (${data.skills_sh_scanned ?? 0}) + GitHub (${data.github_scanned ?? 0}) -> ${data.best_pick || "KEEP_BASE"}`
+        );
       }
     } catch (err) {
-      setTokyoToast(String(err));
+      setRdToast(String(err));
     } finally {
-      setTokyoBusy(false);
+      setRdBusy(false);
     }
   };
 
-  const triggerTokyoInstall = async (pkg: string) => {
-    setTokyoBusy(true);
-    setTokyoToast(`Installing approved skill ${pkg}...`);
+  const triggerRdSkillInstall = async (pkg: string) => {
+    setRdBusy(true);
+    setRdToast(`Installing vetted skill ${pkg}...`);
     try {
-      const res = await fetch(`${API_BASE}/api/tokyo/install`, {
+      const res = await fetch(`${API_BASE}/api/rd/skills/install`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ package: pkg }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        setTokyoToast(data.error || "Install failed");
+        setRdToast(data.error || "Install failed");
       } else {
-        setTokyoToast(`Installed ${pkg}!`);
-        await loadTokyoSkills();
+        if (data.installed) setInstalledSkills(data.installed);
+        setRdToast(`Installed ${pkg}!`);
       }
     } catch (err) {
-      setTokyoToast(String(err));
+      setRdToast(String(err));
     } finally {
-      setTokyoBusy(false);
+      setRdBusy(false);
     }
   };
 
@@ -881,7 +869,6 @@ export const App: React.FC = () => {
               ["channel1", "LONA"],
               ["flow", "AI LAB"],
               ["rd", "R&D"],
-              ["tokyo", "TOKYO"],
               ["lounge", "LOUNGE"],
             ] as [CameraPreset, string][]
           ).map(([id, label]) => (
@@ -1166,13 +1153,6 @@ export const App: React.FC = () => {
               style={{ color: activeTab === "rd" ? "#a3e635" : undefined }}
             >
               R&D
-            </button>
-            <button
-              className={`drawer-tab ${activeTab === "skills" ? "active" : ""}`}
-              onClick={() => setActiveTab("skills")}
-              style={{ color: activeTab === "skills" ? "#f472b6" : undefined }}
-            >
-              SKILLS
             </button>
             <button
               className={`drawer-tab ${activeTab === "feed" ? "active" : ""}`}
@@ -1814,114 +1794,70 @@ export const App: React.FC = () => {
                       </div>
                     ))
                 )}
-              </>
-            ) : null}
 
-            {activeTab === "skills" ? (
-              <>
-                <div className="section-hdr" style={{ color: "#f472b6" }}>
-                  TOKYO — SKILL SCOUT LAB
-                </div>
-                <div className="control-box">
-                  <div className="field-label">Ask Tokyo to find a matching skill</div>
+                <div className="control-box" style={{ marginTop: 4 }}>
+                  <div className="section-hdr">ECOSYSTEM LOOKUP (SKILLS.SH + GITHUB)</div>
+                  <div style={{ fontSize: 10, color: "#94a3b8" }}>
+                    On-demand check ({installedSkills.length} local skills installed). Palermo checks existing skills
+                    first so your stack stays lean.
+                  </div>
                   <input
                     type="text"
                     className="px-input"
-                    value={tokyoNeed}
-                    onChange={(e) => setTokyoNeed(e.target.value)}
+                    value={ecoNeed}
+                    onChange={(e) => setEcoNeed(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !tokyoBusy) triggerTokyoScout();
+                      if (e.key === "Enter" && !rdBusy) triggerRdEcosystem();
                     }}
-                    placeholder="e.g. Remotion animated captions"
+                    placeholder="e.g. FFmpeg audio ducking or YT analytics"
                   />
                   <button
-                    className="px-btn primary"
-                    style={{ background: "#be185d", borderColor: "#f472b6" }}
-                    disabled={tokyoBusy}
-                    onClick={triggerTokyoScout}
+                    type="button"
+                    className="px-btn"
+                    style={{ borderColor: "#84cc16", color: "#bef264" }}
+                    disabled={rdBusy || !ecoNeed.trim()}
+                    onClick={triggerRdEcosystem}
                   >
-                    {tokyoBusy ? "TOKYO SCOUTING..." : "ASK TOKYO TO SCOUT"}
+                    {rdBusy ? "SEARCHING..." : "SEARCH SKILLS.SH + GITHUB"}
                   </button>
-                  {tokyoToast ? (
-                    <div style={{ fontSize: 10.5, color: "#f9a8d4" }}>{tokyoToast}</div>
+                  {ecoResult ? (
+                    <div style={{ fontSize: 10, color: "#cbd5e1", background: "#091017", padding: 6, border: "1px solid #1e293b" }}>
+                      <strong style={{ color: "#a3e635" }}>Pick: {ecoResult.best_pick || "KEEP_BASE"}</strong>
+                      <div style={{ marginTop: 3 }}>{ecoResult.verdict}</div>
+                    </div>
                   ) : null}
-                </div>
-
-                {tokyoResult ? (
-                  <div className="status-box" style={{ borderColor: "#be185d" }}>
-                    <div className="status-box-top">
-                      <span className="status-box-name" style={{ color: "#f472b6" }}>
-                        BEST PICK
-                      </span>
-                      <span style={{ fontSize: 9.5, color: "#94a3b8" }}>
-                        {tokyoResult.candidates_scanned ?? 0} scanned
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: "#f8fafc", marginBottom: 4 }}>
-                      {tokyoResult.best_pick || "None"}
-                    </div>
-                    <div style={{ fontSize: 10.5, color: "#cbd5e1", lineHeight: 1.4 }}>
-                      {tokyoResult.verdict}
-                    </div>
-                  </div>
-                ) : null}
-
-                {(tokyoResult?.recommended_skills ?? []).map((sk) => (
-                  <div key={sk.package} className="feed-item" style={{ borderLeftColor: "#ec4899" }}>
-                    <div className="feed-meta">
-                      <strong style={{ color: "#f472b6", wordBreak: "break-all" }}>{sk.package}</strong>
-                      <span>{sk.installs}</span>
-                    </div>
-                    <div style={{ fontSize: 10.5, color: "#e2e8f0", marginTop: 3 }}>
-                      {sk.why_it_fits_our_project}
-                    </div>
-                    {sk.risks_or_caveats ? (
-                      <div style={{ fontSize: 9.5, color: "#fbbf24", marginTop: 3 }}>
-                        Note: {sk.risks_or_caveats}
+                  {(ecoResult?.recommended_skills ?? []).map((sk) => (
+                    <div key={`${sk.source}-${sk.package}`} className="feed-item" style={{ borderLeftColor: "#84cc16" }}>
+                      <div className="feed-meta">
+                        <strong style={{ color: "#bef264", wordBreak: "break-all" }}>{sk.package}</strong>
+                        <span>{sk.popularity || sk.source}</span>
                       </div>
-                    ) : null}
-                    <div className="btn-row" style={{ marginTop: 6 }}>
-                      <button
-                        className="px-btn cyan"
-                        style={{ padding: "4px 6px" }}
-                        disabled={tokyoBusy}
-                        onClick={() => triggerTokyoInstall(sk.package)}
-                      >
-                        INSTALL
-                      </button>
-                      {sk.url ? (
-                        <a
-                          href={sk.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="px-btn"
-                          style={{ textAlign: "center", textDecoration: "none", padding: "4px 6px" }}
-                        >
-                          SKILLS.SH
-                        </a>
-                      ) : null}
+                      <div style={{ fontSize: 10, color: "#cbd5e1", marginTop: 2 }}>{sk.why_it_fits_our_project}</div>
+                      <div className="btn-row" style={{ marginTop: 5 }}>
+                        {sk.source !== "github" ? (
+                          <button
+                            type="button"
+                            className="px-btn cyan"
+                            style={{ padding: "3px 6px", fontSize: 7.5 }}
+                            disabled={rdBusy}
+                            onClick={() => triggerRdSkillInstall(sk.package)}
+                          >
+                            INSTALL SKILL
+                          </button>
+                        ) : null}
+                        {sk.url ? (
+                          <a
+                            href={sk.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-btn"
+                            style={{ textAlign: "center", textDecoration: "none", padding: "3px 6px", fontSize: 7.5 }}
+                          >
+                            OPEN LINK
+                          </a>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                ))}
-
-                <div className="section-hdr" style={{ marginTop: 4 }}>
-                  INSTALLED SKILLS ({installedSkills.length})
-                </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                  {installedSkills.map((s) => (
-                    <span
-                      key={s.folder}
-                      title={s.description}
-                      style={{
-                        fontSize: 9.5,
-                        padding: "2px 6px",
-                        background: "#111827",
-                        border: "1px solid #334155",
-                        color: "#cbd5e1",
-                      }}
-                    >
-                      {s.name}
-                    </span>
                   ))}
                 </div>
               </>

@@ -38,13 +38,17 @@ sys.path.insert(0, str(AGENTS_DIR))
 from agent_chat import clear_private_chat, get_private_chat, send_private_chat  # noqa: E402
 from bus import EVENTS_PATH, StudioBus, get_default_channel_slug, load_studio_config  # noqa: E402
 from dev_engineer_agent import (  # noqa: E402
+    ECOSYSTEM_LAST_PATH,
     discard_proposal,
+    install_vetted_skill,
+    list_installed_skills,
     load_rd_store,
     merge_proposal,
     prototype_proposal,
     queue_custom_proposal,
     rollback_proposal,
     run_rd_audit,
+    search_ecosystem,
 )
 from scheduler import (  # noqa: E402
     compute_due_channels,
@@ -122,15 +126,6 @@ def get_crew_roster() -> dict[str, dict[str, Any]]:
             "avatar_type": "helsinki",
             "bio": f"Inside {display} office. Broadcasts verified Shorts to YouTube, TikTok, Instagram Reels & Facebook Reels with CAPTCHA/2FA safety pause.",
         },
-        "skill-scout": {
-            "name": "Tokyo",
-            "subtitle": "Skill Scout (skills.sh + Obsidian)",
-            "office": "hq_skills",
-            "home_station": "skill_lab",
-            "accent": "#ec4899",
-            "avatar_type": "tokyo",
-            "bio": "Runs the Skill Scout Lab. Searches skills.sh via find-skills, vets candidates against our Windows 11 + Remotion + 3D HQ Obsidian context, and installs approved skills.",
-        },
         "systems-engineer": {
             "name": "Palermo",
             "subtitle": "Systems Engineer (Harness² R&D)",
@@ -138,7 +133,7 @@ def get_crew_roster() -> dict[str, dict[str, Any]]:
             "home_station": "rd_lab",
             "accent": "#84cc16",
             "avatar_type": "palermo",
-            "bio": "Chief Systems Engineer & Harness² R&D Lead. Audits real studio logs & owner taste, pitches evidence-only upgrades (KEEP_BASE when healthy), and prototypes approved builds strictly in isolated Git worktrees.",
+            "bio": "Chief Systems Engineer, Harness² R&D & On-Demand Ecosystem Researcher. Audits real studio logs & owner taste, checks skills.sh + GitHub only when needed, and prototypes approved builds in isolated Git worktrees.",
         },
     }
 
@@ -453,12 +448,11 @@ class ManualRunRequest(BaseModel):
     live: bool = False
 
 
-class TokyoScoutRequest(BaseModel):
+class RdEcosystemRequest(BaseModel):
     need: str
-    queries: list[str] | None = None
 
 
-class TokyoInstallRequest(BaseModel):
+class RdSkillInstallRequest(BaseModel):
     package: str
 
 
@@ -608,9 +602,6 @@ async def _watch_subprocess(proc: subprocess.Popen[str]) -> None:
     await ws_manager.broadcast(build_full_snapshot())
 
 
-TOKYO_LAST_SCOUT_PATH = STUDIO_DIR / "state" / "tokyo_last_scout.json"
-
-
 @app.get("/api/scheduler")
 async def api_scheduler_get() -> dict[str, Any]:
     return {"ok": True, "scheduler": get_scheduler_snapshot()}
@@ -741,69 +732,33 @@ async def api_rd_discard(proposal_id: str) -> JSONResponse:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
 
 
-@app.get("/api/tokyo/skills")
-async def api_tokyo_skills() -> dict[str, Any]:
-    from skill_scout_agent import list_installed_skills
-
-    last_scout = None
-    if TOKYO_LAST_SCOUT_PATH.exists():
+@app.get("/api/rd/ecosystem")
+async def api_rd_ecosystem_get() -> dict[str, Any]:
+    last_res = None
+    if ECOSYSTEM_LAST_PATH.exists():
         try:
-            last_scout = json.loads(TOKYO_LAST_SCOUT_PATH.read_text(encoding="utf-8"))
+            last_res = json.loads(ECOSYSTEM_LAST_PATH.read_text(encoding="utf-8"))
         except Exception:
-            last_scout = None
-    return {"ok": True, "installed": list_installed_skills(), "last_scout": last_scout}
+            last_res = None
+    return {"ok": True, "installed": list_installed_skills(), "last_lookup": last_res}
 
 
-@app.post("/api/tokyo/scout")
-async def api_tokyo_scout(req: TokyoScoutRequest) -> JSONResponse:
-    need = req.need.strip()
+@app.post("/api/rd/ecosystem")
+async def api_rd_ecosystem_search(req: RdEcosystemRequest) -> JSONResponse:
+    need = (req.need or "").strip()
     if not need:
-        return JSONResponse({"ok": False, "error": "Enter what capability or skill you need."}, status_code=400)
-
-    def _run() -> dict[str, Any]:
-        cmd = [
-            sys.executable,
-            str(AGENTS_DIR / "skill_scout_agent.py"),
-            "--need",
-            need,
-            "--out",
-            str(TOKYO_LAST_SCOUT_PATH),
-        ]
-        for q in (req.queries or [])[:3]:
-            if q.strip():
-                cmd += ["--query", q.strip()]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=140)
-        if TOKYO_LAST_SCOUT_PATH.exists():
-            try:
-                return json.loads(TOKYO_LAST_SCOUT_PATH.read_text(encoding="utf-8"))
-            except Exception:
-                pass
-        return {"ok": False, "error": (proc.stderr or proc.stdout)[-400:] or f"Tokyo exited {proc.returncode}"}
-
-    res = await asyncio.to_thread(_run)
+        return JSONResponse({"ok": False, "error": "Enter what capability or tool you need."}, status_code=400)
+    res = await asyncio.to_thread(search_ecosystem, need)
     await ws_manager.broadcast(build_full_snapshot())
     return JSONResponse(res, status_code=200 if res.get("ok") else 500)
 
 
-@app.post("/api/tokyo/install")
-async def api_tokyo_install(req: TokyoInstallRequest) -> JSONResponse:
-    pkg = req.package.strip()
+@app.post("/api/rd/skills/install")
+async def api_rd_skill_install(req: RdSkillInstallRequest) -> JSONResponse:
+    pkg = (req.package or "").strip()
     if not pkg:
         return JSONResponse({"ok": False, "error": "Missing skill package name."}, status_code=400)
-
-    def _run_inst() -> dict[str, Any]:
-        cmd = [sys.executable, str(AGENTS_DIR / "skill_scout_agent.py"), "--install", pkg]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=110)
-        txt = proc.stdout.strip()
-        brace = txt.rfind("{")
-        if brace != -1:
-            try:
-                return json.loads(txt[brace:])
-            except Exception:
-                pass
-        return {"ok": proc.returncode == 0, "output": (proc.stderr or txt)[-400:]}
-
-    res = await asyncio.to_thread(_run_inst)
+    res = await asyncio.to_thread(install_vetted_skill, pkg)
     await ws_manager.broadcast(build_full_snapshot())
     return JSONResponse(res, status_code=200 if res.get("ok") else 500)
 

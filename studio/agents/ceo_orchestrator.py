@@ -27,7 +27,7 @@ AGENTS_DIR = Path(__file__).resolve().parent
 
 def _allowed_agent_ids() -> set[str]:
     cfg = load_studio_config()
-    ids = {"ceo", "content-advisor", "shared-flow-agent", "skill-scout", "systems-engineer"}
+    ids = {"ceo", "content-advisor", "shared-flow-agent", "systems-engineer"}
     for ch in cfg["channels"]:
         slug = ch["slug"]
         ids.update({f"{slug}-scraper", f"{slug}-editor", f"{slug}-publisher"})

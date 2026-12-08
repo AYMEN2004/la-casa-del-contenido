@@ -9,7 +9,7 @@ Read and follow **[AGENT_SETUP.md](AGENT_SETUP.md)**:
 
 ## Key Architecture Paths
 - `studio/agents/vision_brain.py` — Multi-agent AI backend adapter (`auto` -> `agy` | `claude` | `codex` | `gemini_api`). When Claude Code CLI (`claude`) is installed, specialist agents run via `claude -p --output-format json --add-dir <vault> --allowedTools Read --resume <session_id>`.
-- `studio/agents/ceo_orchestrator.py` — Orchestrator (`The Professor`), delegates strictly to Berlin (`advisor_agent.py`), Rio (`scraper_agent.py`), Denver (`editor_agent.py`), Helsinki (`publisher_agent.py`), Nairobi (`flow_agent.py`), and Tokyo (`skill_scout_agent.py`).
+- `studio/agents/ceo_orchestrator.py` — Orchestrator (`The Professor`), delegates strictly to Berlin (`advisor_agent.py`), Rio (`scraper_agent.py`), Denver (`editor_agent.py`), Helsinki (`publisher_agent.py`), Nairobi (`flow_agent.py`), and Palermo (`dev_engineer_agent.py` — Harness² R&D & on-demand ecosystem lookup).
 - `studio/hq-server/server.py` + `studio/hq-web/` — FastAPI + Three.js/React/Vite 3D HQ (`127.0.0.1:8787`).
 - `studio/remotion-engine/` — Remotion 1080×1920 Ranking Shorts engine.
 - `studio/scripts/init_studio.py` — Idempotent bootstrap, health check (`--check`), and post-pull refresh (`--update`).

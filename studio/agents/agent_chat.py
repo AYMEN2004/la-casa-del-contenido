@@ -64,8 +64,6 @@ def resolve_agent_key(agent_id_or_key: str) -> str:
         return "denver"
     if raw in ("helsinki", "publisher") or raw.endswith("-publisher"):
         return "helsinki"
-    if raw in ("skill-scout", "tokyo"):
-        return "tokyo"
     if raw in ("systems-engineer", "palermo", "rd", "engineer", "dev"):
         return "palermo"
     raise ValueError(f"Unknown studio agent: '{agent_id_or_key}'")
@@ -127,17 +125,6 @@ AGENT_META: dict[str, dict[str, str]] = {
             '- `{"type": "recent_uploads", "params": {}}` — check the latest upload/draft status records in studio.db.'
         ),
     },
-    "tokyo": {
-        "name": "Tokyo",
-        "role": "skill_scout",
-        "station": "skill_lab",
-        "channel_id": "hq",
-        "actions_help": (
-            '- `{"type": "list_installed_skills", "params": {}}` — list locally installed agent skills.\n'
-            '- `{"type": "scout_skills", "params": {"need": "<capability>"}}` — run a live `npx skills find` search on skills.sh.\n'
-            '- `{"type": "install_skill", "params": {"package": "<owner/repo@skill>"}}` — install a specific skill globally ONLY if explicitly requested.'
-        ),
-    },
     "palermo": {
         "name": "Palermo",
         "role": "systems_engineer",
@@ -146,7 +133,9 @@ AGENT_META: dict[str, dict[str, str]] = {
         "actions_help": (
             '- `{"type": "list_proposals", "params": {}}` — list current R&D upgrade proposals and their statuses.\n'
             '- `{"type": "run_rd_audit", "params": {"focus": "<optional focus>"}}` — run an evidence-only Harness² R&D audit (KEEP_BASE if healthy).\n'
-            '- `{"type": "queue_proposal", "params": {"title": "<short title>", "goal": "<exact spec>"}}` — add a custom upgrade proposal to the R&D inbox for owner approval before sandbox building.'
+            '- `{"type": "queue_proposal", "params": {"title": "<short title>", "goal": "<exact spec>"}}` — add a custom upgrade proposal to the R&D inbox for owner approval before sandbox building.\n'
+            '- `{"type": "search_ecosystem", "params": {"need": "<capability>"}}` — on-demand check of local skills, skills.sh, and GitHub repos for a proven tool.\n'
+            '- `{"type": "install_skill", "params": {"package": "<owner/repo@skill>"}}` — install a vetted skill globally ONLY if explicitly requested.'
         ),
     },
 }
@@ -265,27 +254,6 @@ def _execute_role_action(agent_key: str, action: dict[str, Any] | None) -> dict[
             items = [f"{u['platform']}:{u['status']}({u['mode']})" for u in ups]
             return {"type": atype, "ok": True, "summary": "Recent uploads: " + (", ".join(items) if items else "none yet.")}
 
-        elif agent_key == "tokyo":
-            if atype == "list_installed_skills":
-                from skill_scout_agent import list_installed_skills
-                skills = list_installed_skills()
-                return {"type": atype, "ok": True, "summary": f"{len(skills)} installed skills: " + ", ".join(s["name"] for s in skills[:12])}
-            if atype == "scout_skills":
-                need = str(params.get("need") or "").strip()
-                if not need:
-                    return {"type": atype, "ok": False, "summary": "Missing `need` to search."}
-                from skill_scout_agent import run_scout
-                res = run_scout(need)
-                best = res.get("best_pick") or "none"
-                return {"type": atype, "ok": bool(res.get("ok")), "summary": f"Scanned {res.get('candidates_scanned', 0)} candidates — best pick: {best}"}
-            if atype == "install_skill":
-                pkg = str(params.get("package") or "").strip()
-                if not pkg:
-                    return {"type": atype, "ok": False, "summary": "Missing skill package."}
-                from skill_scout_agent import run_install
-                res = run_install(pkg)
-                return {"type": atype, "ok": bool(res.get("ok")), "summary": f"Install {pkg}: {'OK' if res.get('ok') else res.get('error', 'failed')}"}
-
         elif agent_key == "palermo":
             if atype == "list_proposals":
                 from dev_engineer_agent import load_rd_store
@@ -310,6 +278,24 @@ def _execute_role_action(agent_key: str, action: dict[str, Any] | None) -> dict[
                     return {"type": atype, "ok": False, "summary": "Need both title and goal to queue a proposal."}
                 res = queue_custom_proposal(title, goal, source="owner_chat")
                 return {"type": atype, "ok": True, "summary": f"Queued '{res['proposal']['title']}' in R&D tab (awaiting your Approve & Prototype)."}
+            if atype == "search_ecosystem":
+                from dev_engineer_agent import search_ecosystem
+                need = str(params.get("need") or "").strip()
+                if not need:
+                    return {"type": atype, "ok": False, "summary": "Missing `need` to search."}
+                res = search_ecosystem(need)
+                return {
+                    "type": atype,
+                    "ok": bool(res.get("ok")),
+                    "summary": f"Checked skills.sh ({res.get('skills_sh_scanned', 0)}) + GitHub ({res.get('github_scanned', 0)}) -> pick: {res.get('best_pick') or 'KEEP_BASE'}",
+                }
+            if atype == "install_skill":
+                from dev_engineer_agent import install_vetted_skill
+                pkg = str(params.get("package") or "").strip()
+                if not pkg:
+                    return {"type": atype, "ok": False, "summary": "Missing skill package."}
+                res = install_vetted_skill(pkg)
+                return {"type": atype, "ok": bool(res.get("ok")), "summary": f"Install {pkg}: {'OK' if res.get('ok') else res.get('error', 'failed')}"}
 
     except Exception as exc:
         return {"type": atype, "ok": False, "summary": f"Action error: {str(exc)[:200]}"}
@@ -372,7 +358,6 @@ def send_private_chat(agent_id_or_key: str, message: str) -> dict[str, Any]:
         "rio": f"{slug}-scraper",
         "denver": f"{slug}-editor",
         "helsinki": f"{slug}-publisher",
-        "tokyo": "skill-scout",
         "palermo": "systems-engineer",
     }
     agent_id = id_map[agent_key]

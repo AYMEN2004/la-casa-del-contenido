@@ -118,15 +118,6 @@ export function buildVoxelCharacter(avatarType: AvatarType | string, accentHex: 
       shoes: "#0c0a09",
       beard: "#241811",
     },
-    tokyo: {
-      skin: "#ecc3a5",
-      hair: "#120d0c", // Iconic sleek jet-black bob cut
-      jacket: "#18181b", // Black biker leather jacket
-      shirt: "#ec4899", // Neon magenta R&D accent top
-      pants: "#0f172a",
-      shoes: "#090d16",
-      headphones: "#ec4899", // Magenta Skill-Scout visor headset
-    },
     palermo: {
       skin: "#e7be9c",
       hair: "#2d1f16",

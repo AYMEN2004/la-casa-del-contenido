@@ -14,7 +14,6 @@ export type AvatarType =
   | "rio"
   | "denver"
   | "helsinki"
-  | "tokyo"
   | "palermo";
 
 export interface AgentRecord {
@@ -233,5 +232,4 @@ export type CameraPreset =
   | "flow"
   | "channel1"
   | "rd"
-  | "tokyo"
   | "lounge";

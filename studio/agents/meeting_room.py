@@ -89,16 +89,8 @@ def get_meeting_seats(channel_slug: str | None = None, channel_id: str = "channe
             "home_station": "upload_tower",
             "accent": "#10b981",
         },
-        "skill-scout": {
-            "seat": "meeting_7",
-            "name": "Tokyo",
-            "role": "skill_scout",
-            "channel_id": "hq",
-            "home_station": "skill_lab",
-            "accent": "#ec4899",
-        },
         "systems-engineer": {
-            "seat": "meeting_8",
+            "seat": "meeting_7",
             "name": "Palermo",
             "role": "systems_engineer",
             "channel_id": "hq",

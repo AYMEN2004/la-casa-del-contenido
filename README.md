@@ -34,7 +34,7 @@ Whenever the repo owner releases new features or upgrades, paste this to your ag
 | **Rio** | Viral Clip Scout | Parallel TikTok & Instagram discovery (`scraper_agent.py`) + Vision anti-AI-slop review + Manual Mode |
 | **Denver** | Remotion Video Editor | 12-frame timestamped Vision editing (`editor_agent.py`), Remotion 1080×1920 render & `-14 LUFS` FFmpeg QC |
 | **Helsinki** | Multi-Platform Publisher | Draft-first uploads (`publisher_agent.py`) to YouTube Shorts, TikTok, Instagram Reels & Facebook Reels with SHA-256 QC lock & CAPTCHA/2FA human-in-the-loop pause |
-| **Tokyo** | Dedicated Skill Scout | Searches `skills.sh` via `find-skills` (`skill_scout_agent.py`) and vets ecosystem skills against your stack |
+| **Palermo** | Chief Systems Engineer (R&D) | Evidence-only Harness² R&D audits (`dev_engineer_agent.py`), isolated Git worktree prototyping, and on-demand `skills.sh` + GitHub lookup |
 
 ---
 

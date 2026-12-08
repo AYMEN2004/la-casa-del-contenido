@@ -32,6 +32,9 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -42,7 +45,15 @@ REPO_ROOT = STUDIO_DIR.parent
 STATE_DIR = STUDIO_DIR / "state"
 LOGS_DIR = STUDIO_DIR / "logs"
 PROPOSALS_PATH = STATE_DIR / "rd_proposals.json"
+ECOSYSTEM_LAST_PATH = STATE_DIR / "rd_last_ecosystem.json"
 WORKTREES_DIR = STATE_DIR / "worktrees"
+SKILLS_ROOT = Path(os.environ.get("STUDIO_SKILLS_DIR") or (Path.home() / ".agents" / "skills"))
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+STOPWORDS = {
+    "a", "an", "the", "for", "to", "in", "on", "of", "and", "or", "with", "our", "my",
+    "we", "need", "want", "find", "skill", "skills", "help", "me", "do", "make", "best",
+    "good", "that", "matches", "project", "how", "can", "use", "using", "tool", "agent",
+}
 
 AGENT_ID = "systems-engineer"
 CHANNEL_ID = "hq"
@@ -60,7 +71,7 @@ FORBIDDEN_PATH_PATTERNS = (
 
 sys.path.insert(0, str(AGENTS_DIR))
 from bus import StudioBus  # noqa: E402
-from vision_brain import DEFAULT_VISION_MODEL, detect_backend, palermo_rd_audit  # noqa: E402
+from vision_brain import DEFAULT_VISION_MODEL, detect_backend, palermo_rd_audit, palermo_vet_ecosystem  # noqa: E402
 
 _RD_LOCK = threading.Lock()
 
@@ -185,15 +196,177 @@ def collect_safe_telemetry() -> dict[str, Any]:
     except Exception:
         pass
 
+    installed_names = [s["name"] for s in list_installed_skills()]
+
     return {
         "captured_at": _utc_now(),
         "used_clips_count": snap.get("used_clips_count", 0),
+        "installed_skills_count": len(installed_names),
+        "installed_skills": installed_names[:45],
         "recent_jobs": recent_jobs,
         "recent_uploads": recent_uploads,
         "scheduler": sched_info,
         "recent_scheduler_log": log_tail,
         "tracked_repo_files": tracked_files,
     }
+
+
+# ---------------------------------------------------------------------------
+# 1B. On-Demand Ecosystem Lookup (`skills.sh` + GitHub Repos — Never Bloat!)
+# ---------------------------------------------------------------------------
+
+def _npx_bin() -> str:
+    return "npx.cmd" if os.name == "nt" else "npx"
+
+
+def list_installed_skills() -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    if not SKILLS_ROOT.exists():
+        return out
+    for d in sorted(SKILLS_ROOT.iterdir()):
+        if not d.is_dir():
+            continue
+        sm = d / "SKILL.md"
+        name = d.name
+        desc = ""
+        if sm.exists():
+            txt = sm.read_text(encoding="utf-8", errors="replace")[:1500]
+            m_name = re.search(r"^name:\s*(.+)$", txt, re.MULTILINE)
+            if m_name:
+                name = m_name.group(1).strip().strip('"').strip("'")
+            m_desc = re.search(r"^description:\s*>?-?\s*\n?([\s\S]*?)(?:\n[a-zA-Z_-]+:|\n---)", txt, re.MULTILINE)
+            if m_desc:
+                desc = " ".join(m_desc.group(1).split())
+        out.append({"name": name, "folder": d.name, "description": desc[:200]})
+    return out
+
+
+def _derive_queries(need: str) -> list[str]:
+    tokens = [t.lower() for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9+._-]*", need)]
+    kws = [t for t in tokens if t not in STOPWORDS and len(t) > 1]
+    queries: list[str] = []
+    if len(kws) >= 2:
+        queries.append(" ".join(kws[:2]))
+    if kws:
+        queries.append(kws[0])
+    if len(kws) >= 3:
+        queries.append(" ".join(kws[1:3]))
+    if not queries:
+        queries.append(need.strip()[:40] or "video automation")
+    seen: set[str] = set()
+    return [q for q in queries if not (q in seen or seen.add(q))][:3]
+
+
+def _search_skills_sh(query: str) -> list[dict[str, str]]:
+    try:
+        proc = subprocess.run(
+            [_npx_bin(), "--yes", "skills", "find", query],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except Exception:
+        return []
+    clean = ANSI_RE.sub("", proc.stdout or "")
+    lines = [ln.strip() for ln in clean.splitlines() if ln.strip()]
+    out: list[dict[str, str]] = []
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[A-Za-z0-9_.:-]+)(?:\s+([0-9.,]+[KMB]?\s+installs?))?$", lines[i], re.I)
+        if m:
+            pkg = m.group(1)
+            installs = (m.group(2) or "unknown").strip()
+            url = ""
+            if i + 1 < len(lines) and "skills.sh/" in lines[i + 1]:
+                um = re.search(r"https?://\S+", lines[i + 1])
+                if um:
+                    url = um.group(0)
+                i += 1
+            out.append({"package": pkg, "installs": installs, "url": url, "install_cmd": f"npx skills add {pkg} -g -y"})
+        i += 1
+    return out
+
+
+def _search_github_repos(query: str) -> list[dict[str, Any]]:
+    """Lightweight read-only GitHub public repo search (no API key needed, strictly untrusted metadata)."""
+    q = urllib.parse.quote(f"{query} archived:false")
+    url = f"https://api.github.com/search/repositories?q={q}&sort=stars&order=desc&per_page=6"
+    req = urllib.request.Request(
+        url,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "LaCasaDelContenido-RD/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return []
+    out: list[dict[str, Any]] = []
+    for item in (data.get("items") or [])[:6]:
+        out.append(
+            {
+                "repo": str(item.get("full_name") or ""),
+                "stars": int(item.get("stargazers_count") or 0),
+                "language": str(item.get("language") or ""),
+                "description": str(item.get("description") or "")[:180],
+                "url": str(item.get("html_url") or ""),
+                "updated_at": str(item.get("updated_at") or "")[:10],
+            }
+        )
+    return out
+
+
+def search_ecosystem(need: str) -> dict[str, Any]:
+    """On-demand vetted lookup across local skills, `skills.sh`, and GitHub public repos."""
+    clean_need = (need or "").strip()
+    if not clean_need:
+        raise ValueError("Describe what capability or tool you want Palermo to check.")
+    with _RD_LOCK:
+        _emit("working", f"Searching skills.sh & GitHub for '{clean_need[:38]}'...", progress=0.3)
+        installed = list_installed_skills()
+        queries = _derive_queries(clean_need)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            sh_futs = [pool.submit(_search_skills_sh, q) for q in queries[:2]]
+            gh_fut = pool.submit(_search_github_repos, queries[0])
+            sh_cands: list[dict[str, str]] = []
+            seen_pkg: set[str] = set()
+            for f in sh_futs:
+                for item in f.result():
+                    k = item["package"].lower()
+                    if k not in seen_pkg:
+                        seen_pkg.add(k)
+                        sh_cands.append(item)
+            gh_cands = gh_fut.result()
+
+        _emit("working", f"Vetting {len(sh_cands)} skills.sh + {len(gh_cands)} GitHub results...", progress=0.7)
+        try:
+            res = palermo_vet_ecosystem(clean_need, queries, installed, sh_cands, gh_cands)
+            _atomic_write_json(ECOSYSTEM_LAST_PATH, res)
+            _emit("done", f"Ecosystem check done — pick: {res.get('best_pick') or 'KEEP_BASE'}", progress=1.0)
+            return res
+        except Exception as exc:
+            _emit("error", f"Ecosystem lookup error: {str(exc)[:140]}")
+            return {"ok": False, "error": str(exc)[:300]}
+
+
+def install_vetted_skill(package: str) -> dict[str, Any]:
+    pkg = (package or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:@[A-Za-z0-9_.:-]+)?", pkg):
+        return {"ok": False, "error": f"Invalid skill package format: {pkg}"}
+    with _RD_LOCK:
+        _emit("working", f"Installing vetted skill {pkg}...", progress=0.5)
+        proc = subprocess.run(
+            [_npx_bin(), "--yes", "skills", "add", pkg, "-g", "-y"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        ok = proc.returncode == 0
+        out = ANSI_RE.sub("", (proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        _emit("done" if ok else "error", f"Installed {pkg}!" if ok else f"Install failed for {pkg}", progress=1.0)
+        return {"ok": ok, "package": pkg, "output_tail": out[-600:], "installed": list_installed_skills()}
 
 
 # ---------------------------------------------------------------------------

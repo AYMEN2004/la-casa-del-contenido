@@ -29,9 +29,8 @@ export const STATION_COORDS: Record<string, StationCoord> = {
   edit_bay: { x: -9.1, z: 2.7, facingY: Math.PI, seated: true, activity: "work" },
   upload_tower: { x: -4.2, z: 2.7, facingY: Math.PI, seated: true, activity: "work" },
   rd_lab: { x: 6.2, z: 10.8, facingY: Math.PI, seated: true, activity: "work" },
-  skill_lab: { x: 13.8, z: 10.8, facingY: Math.PI, seated: true, activity: "work" },
 
-  // Executive Meeting Room (8 well-spaced chairs around the walnut conference table — NEVER used for random idle!)
+  // Executive Meeting Room (7 well-spaced chairs around the walnut conference table — NEVER used for random idle!)
   meeting_1: { x: 0.65, z: -8.8, facingY: Math.PI / 2, seated: true, activity: "meeting" },
   meeting_2: { x: 2.4, z: -10.5, facingY: 0, seated: true, activity: "meeting" },
   meeting_3: { x: 4.8, z: -10.5, facingY: 0, seated: true, activity: "meeting" },
@@ -39,7 +38,6 @@ export const STATION_COORDS: Record<string, StationCoord> = {
   meeting_5: { x: 2.1, z: -7.1, facingY: Math.PI, seated: true, activity: "meeting" },
   meeting_6: { x: 5.1, z: -7.1, facingY: Math.PI, seated: true, activity: "meeting" },
   meeting_7: { x: 3.6, z: -7.1, facingY: Math.PI, seated: true, activity: "meeting" },
-  meeting_8: { x: 3.6, z: -10.5, facingY: 0, seated: true, activity: "meeting" },
 
   // Rare Idle Break Spots (Cafeteria / Gaming Lounge / Restroom ONLY — NO meeting room!)
   cafe_counter: { x: 12.4, z: 0.9, facingY: Math.PI, seated: false, activity: "coffee" },
@@ -552,11 +550,10 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
   scene.add(
     makeOfficeChair(0.65, -8.8, Math.PI / 2, "#9f1239"),
     makeOfficeChair(2.4, -10.5, 0, "#334155"),
-    makeOfficeChair(3.6, -10.5, 0, "#4d7c0f"),
     makeOfficeChair(4.8, -10.5, 0, "#334155"),
     makeOfficeChair(6.55, -8.8, -Math.PI / 2, "#334155"),
     makeOfficeChair(2.1, -7.1, Math.PI, "#334155"),
-    makeOfficeChair(3.6, -7.1, Math.PI, "#9d174d"),
+    makeOfficeChair(3.6, -7.1, Math.PI, "#4d7c0f"),
     makeOfficeChair(5.1, -7.1, Math.PI, "#334155")
   );
 
@@ -918,52 +915,30 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
   );
   serverLights.push(rdLed1, rdLed2);
 
-  // --- 4D. SKILL SCOUT LAB — TOKYO (x: 10.1 .. 17.5, z: 7.2 .. 12.5) ---
-  const tokyoFloor = new THREE.Mesh(
+  // --- 4D. FURNISHED OFFICE 03 / FUTURE ANALYTICS & CHANNEL 03 (x: 10.1 .. 17.5, z: 7.2 .. 12.5) ---
+  const off3Floor = new THREE.Mesh(
     new THREE.BoxGeometry(7.4, 0.04, 5.2),
     new THREE.MeshStandardMaterial({
-      map: makeTileFloorTex("#1f1229", "#170d20", "#0f0916", 6, 4),
-      roughness: 0.78,
+      map: makeTileFloorTex("#1e293b", "#162033", "#0f172a", 6, 4),
+      roughness: 0.85,
     })
   );
-  tokyoFloor.position.set(13.8, 0.185, 9.8);
-  tokyoFloor.receiveShadow = true;
-  scene.add(tokyoFloor);
-  addPartitionWithDoor(scene, 10.1, 17.5, 7.2, 13.8, 2.0, 2.2, true, "#ec4899");
-  const tokyoNeon = solid(7.2, 0.11, 0.2, "#ec4899", "#ec4899", 0.85);
-  tokyoNeon.position.set(13.8, 2.38, 7.2);
-  const tokyoSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.4, 0.62),
-    new THREE.MeshBasicMaterial({ map: makeSignTex("SKILL LAB: TOKYO", "SKILLS.SH • OBSIDIAN", "#ec4899") })
+  off3Floor.position.set(13.8, 0.185, 9.8);
+  off3Floor.receiveShadow = true;
+  scene.add(off3Floor);
+  addPartitionWithDoor(scene, 10.1, 17.5, 7.2, 13.8, 1.8, 2.0, true, "#f59e0b");
+  const off3Sign = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.2, 0.58),
+    new THREE.MeshBasicMaterial({ map: makeSignTex("OFFICE 03", "READY • CH 03 / ANALYTICS", "#f59e0b") })
   );
-  tokyoSign.position.set(13.8, 2.78, 7.28);
-
-  // Tokyo's dual-monitor scouting desk + magenta swivel chair + glowing Skills.sh crystal rack!
-  const skillPed = solid(1.05, 0.55, 1.05, "#1e1b4b");
-  skillPed.position.set(11.35, 0.44, 9.6);
-  const skillGem = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.32, 0),
-    new THREE.MeshStandardMaterial({ color: "#ec4899", emissive: "#ec4899", emissiveIntensity: 0.9, roughness: 0.18 })
-  );
-  skillGem.position.set(11.35, 1.25, 9.6);
-  const skillRack = solid(0.75, 1.7, 0.68, "#111827");
-  skillRack.position.set(16.3, 1.02, 9.6);
-  const skillLed1 = solid(0.48, 0.09, 0.06, "#ec4899", "#ec4899", 0.9);
-  skillLed1.position.set(16.3, 1.35, 9.95);
-  const skillLed2 = solid(0.48, 0.09, 0.06, "#22d3ee", "#22d3ee", 0.9);
-  skillLed2.position.set(16.3, 0.95, 9.95);
+  off3Sign.position.set(13.8, 2.42, 7.28);
   scene.add(
-    tokyoNeon,
-    tokyoSign,
-    makeDesk(13.8, 9.45, 0, "#1f1229", makeScreenTex("radar"), true),
-    makeOfficeChair(13.8, 10.8, Math.PI, "#9d174d"),
-    skillPed,
-    skillGem,
-    skillRack,
-    skillLed1,
-    skillLed2
+    off3Sign,
+    makeDesk(12.2, 9.5, 0, "#1e293b", standbyTex, false),
+    makeOfficeChair(12.2, 10.8, Math.PI, "#334155"),
+    makeDesk(15.4, 9.5, 0, "#1e293b", standbyTex, false),
+    makeOfficeChair(15.4, 10.8, Math.PI, "#334155")
   );
-  serverLights.push(skillLed1, skillLed2);
 
   // Indoor Hallway Plants (polished corporate interior details)
   scene.add(

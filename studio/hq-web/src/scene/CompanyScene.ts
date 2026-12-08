@@ -17,7 +17,7 @@ import {
 import { createLiveBoards, type LiveBoards } from "./liveBoards";
 import { buildVoxelCharacter, type VoxelCharacterRig } from "./voxelCharacters";
 
-type ZoneId = "prof" | "advisor" | "meeting" | "flow" | "lona" | "rd" | "tokyo" | "gaming" | "cafe" | "restroom";
+type ZoneId = "prof" | "advisor" | "meeting" | "flow" | "lona" | "rd" | "gaming" | "cafe" | "restroom";
 
 interface ManagedAgent {
   record: AgentRecord;
@@ -50,7 +50,6 @@ const CAMERA_PRESETS: Record<
   flow: { pos: [23, 15, 2], target: [13.3, 1.2, -8.8], zoom: 2.0 },
   channel1: { pos: [1, 15, 13], target: [-9.1, 1.0, 1.8], zoom: 1.8 },
   rd: { pos: [15, 15, 19], target: [6.2, 1.1, 9.8], zoom: 2.0 },
-  tokyo: { pos: [23, 15, 19], target: [13.8, 1.1, 9.8], zoom: 2.0 },
   lounge: { pos: [18, 16, 14], target: [8.8, 1.0, 1.8], zoom: 1.7 },
 };
 
@@ -70,7 +69,6 @@ function zoneOf(spot: string): ZoneId {
   if (spot.startsWith("meeting_")) return "meeting";
   if (spot === "flow_studio") return "flow";
   if (spot === "rd_lab") return "rd";
-  if (spot === "skill_lab") return "tokyo";
   if (spot === "scout_terminal" || spot === "edit_bay" || spot === "upload_tower") return "lona";
   if (spot.startsWith("arcade_") || spot === "gaming_couch" || spot === "ping_pong") return "gaming";
   if (spot.startsWith("cafe_")) return "cafe";
@@ -154,13 +152,6 @@ function exitSpotToMainHall(spot: string): [number, number][] {
         [3.6, -5.0],
         [3.6, -3.5],
       ];
-    case "meeting_8":
-      return [
-        [-0.3, -10.8],
-        [-0.3, -6.0],
-        [3.6, -5.0],
-        [3.6, -3.5],
-      ];
     // R&D Engineering Lab (Palermo): walk around right side of desk -> north doorway (6.2, 7.2) -> south hall z = 6.2 -> vertical hall x = -0.5
     case "rd_lab":
       return [
@@ -168,16 +159,6 @@ function exitSpotToMainHall(spot: string): [number, number][] {
         [7.8, 8.2],
         [6.2, 7.2],
         [6.2, 6.2],
-        [-0.5, 6.2],
-        [-0.5, -3.5],
-      ];
-    // Skill Lab (Tokyo): walk around right side of desk -> north doorway (13.8, 7.2) -> south hall z = 6.2 -> vertical hall x = -0.5
-    case "skill_lab":
-      return [
-        [15.4, 10.8],
-        [15.4, 8.2],
-        [13.8, 7.2],
-        [13.8, 6.2],
         [-0.5, 6.2],
         [-0.5, -3.5],
       ];
