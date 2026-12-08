@@ -70,7 +70,8 @@ BOT_COMMANDS = [
     {"command": "auto", "description": "Run Automatic Semi Production (/auto [idea])"},
     {"command": "hq", "description": "Live 7-agent 3D HQ crew status"},
     {"command": "rd", "description": "Ask Palermo to run a Harness² R&D audit"},
-    {"command": "report", "description": "Generate Executive Studio Summary & PDF report"},
+    {"command": "report", "description": "Executive Studio Summary + PDF + British voice note"},
+    {"command": "voice", "description": "Switch & audition British Male Kokoro report voices"},
     {"command": "setup_topics", "description": "Create & organize all HQ Forum Group topics"},
     {"command": "myid", "description": "Show your Telegram User, Chat & Topic IDs"},
 ]
@@ -556,7 +557,7 @@ def build_user_catalog_text() -> str:
         "🏢 1. YOUR HQ DEPARTMENT ROOMS (FORUM TOPICS)\n"
         "Each topic is strictly isolated so channels & reports never mix:\n"
         f"• 🎬 {first_ch} — Channel 1 room. Drop 5 links, watch rendered .mp4 previews, and tap ✅ Approve & Stage Drafts!\n"
-        "• 📊 Executive Reports — Type /report anytime for studio stats + a downloadable PDF report (and future voice briefings).\n"
+        "• 📊 Executive Reports — Type /report anytime for studio stats + downloadable PDF + British Male Kokoro voice briefing!\n"
         "• 🛠️ R&D — Palermo — Type /rd to ask Palermo to audit your logs & suggest safe Harness² upgrades.\n"
         "• 🚨 Urgent Alerts — Login/CAPTCHA pauses, quota limits, or failed runs.\n"
         "• 📖 Studio Manual — This guide (pinned so you can always find it!).\n\n"
@@ -595,7 +596,8 @@ def build_user_catalog_text() -> str:
         "• /auto [idea] — Launch Automatic Semi Production\n"
         "• /hq — Live status of all 7 agents on your PC\n"
         "• /rd [focus] — Ask Palermo to run a Harness² R&D audit\n"
-        "• /report — Generate Executive Studio Summary + PDF\n"
+        "• /report — Generate Executive Studio Summary + PDF + British voice note\n"
+        "• /voice — Switch & audition British Male voices (George, Daniel, Lewis, Fable)\n"
         "• /myid — Show your Telegram User, Chat & Topic IDs\n\n"
         f"📺 Active Channels: {ch_names}\n"
         "🖥️ 3D HQ Dashboard on PC: http://127.0.0.1:8787"
@@ -721,8 +723,8 @@ def _draft_card(draft: dict[str, Any], *, locked_channel: bool = False) -> tuple
     return "\n".join(lines), keyboard
 
 
-def _generate_executive_report(hq: HQClient) -> tuple[str, Path | None]:
-    """Build a crisp text executive briefing AND an optional formatted PDF using reportlab."""
+def _generate_executive_report(hq: HQClient) -> tuple[str, Path | None, str]:
+    """Build a crisp text executive briefing, formatted PDF (reportlab), and spoken British script."""
     snap = hq.get("/api/snapshot", timeout=15)
     rd = {}
     try:
@@ -797,7 +799,67 @@ def _generate_executive_report(hq: HQClient) -> tuple[str, Path | None]:
     except Exception:
         pdf_path = None
 
-    return summary_text, pdf_path
+    try:
+        from voice_studio import build_spoken_executive_briefing
+
+        spoken_script = build_spoken_executive_briefing(snap, rd)
+    except Exception:
+        spoken_script = summary_text
+
+    return summary_text, pdf_path, spoken_script
+
+
+def _send_kokoro_voice_note(
+    tg: TelegramAPI,
+    chat_id: int,
+    spoken_text: str,
+    *,
+    caption: str = "",
+    voice: str | None = None,
+    thread_id: int | None = None,
+) -> bool:
+    """Synthesize British Male Kokoro `.ogg` locally and send via Telegram `sendVoice`."""
+    try:
+        from voice_studio import load_voice_prefs, synthesize_ogg
+
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        ogg_path = LOGS_DIR / f"voice-briefing-{datetime.now().strftime('%Y-%m-%d-%H%M%S')}.ogg"
+        chosen = voice or load_voice_prefs()["voice"]
+        synthesize_ogg(spoken_text, ogg_path, voice=chosen)
+        cap = caption or f"🎙️ British Male Executive Briefing ({chosen} • Kokoro Local)"
+        return tg.send_voice(chat_id, ogg_path, caption=cap, thread_id=thread_id)
+    except Exception as exc:
+        tg.send_message(chat_id, f"⚠️ Local Kokoro voice note skipped: {str(exc)[:200]}", thread_id=thread_id)
+        return False
+
+
+def _voice_picker_card() -> tuple[str, dict[str, Any]]:
+    from voice_studio import BRITISH_MALE_VOICES, load_voice_prefs
+
+    cur = load_voice_prefs()["voice"]
+    lines = [
+        "🎙️ LOCAL KOKORO VOICE STUDIO (BRITISH MALE)",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+        f"Active Voice: {cur}",
+        "",
+    ]
+    for vid, desc in BRITISH_MALE_VOICES.items():
+        mark = "✅" if vid == cur else "•"
+        lines.append(f"{mark} {vid} — {desc}")
+    lines.append("\nTap any button below to switch & hear a live British voice sample:")
+    kb = {
+        "inline_keyboard": [
+            [
+                {"text": "🇬🇧 George (Chief of Staff)", "callback_data": "setvoice:bm_george"},
+                {"text": "🇬🇧 Daniel (News Anchor)", "callback_data": "setvoice:bm_daniel"},
+            ],
+            [
+                {"text": "🇬🇧 Lewis (Strategist)", "callback_data": "setvoice:bm_lewis"},
+                {"text": "🇬🇧 Fable (Storyteller)", "callback_data": "setvoice:bm_fable"},
+            ],
+        ]
+    }
+    return "\n".join(lines), kb
 
 
 def _stage_approved_drafts(tg: TelegramAPI, chat_id: int, thread_id: int | None, approval: dict[str, Any]) -> None:
@@ -1135,12 +1197,49 @@ def handle_message(
 
     if cmd == "/report":
         try:
-            summary_txt, pdf_path = _generate_executive_report(hq)
+            summary_txt, pdf_path, spoken_script = _generate_executive_report(hq)
             tg.send_message(chat_id, summary_txt, thread_id=thread_id)
             if pdf_path and pdf_path.exists():
                 tg.send_document(chat_id, pdf_path, caption="📄 Executive Studio PDF Report", thread_id=thread_id)
+            threading.Thread(
+                target=_send_kokoro_voice_note,
+                args=(tg, chat_id, spoken_script),
+                kwargs={"thread_id": thread_id},
+                daemon=True,
+            ).start()
         except Exception as exc:
             tg.send_message(chat_id, f"❌ Report error: {exc}", thread_id=thread_id)
+        return
+
+    if cmd == "/voice":
+        try:
+            from voice_studio import BRITISH_MALE_VOICES, save_voice_prefs
+
+            choice = arg.lower().strip()
+            aliases = {"george": "bm_george", "daniel": "bm_daniel", "lewis": "bm_lewis", "fable": "bm_fable"}
+            choice = aliases.get(choice, choice)
+            if choice:
+                if choice not in BRITISH_MALE_VOICES:
+                    tg.send_message(
+                        chat_id,
+                        f"Available British Male voices: {', '.join(BRITISH_MALE_VOICES.keys())} (or just tap /voice)",
+                        thread_id=thread_id,
+                    )
+                    return
+                save_voice_prefs(choice)
+                tg.send_message(chat_id, f"🎙️ Switched report voice to {choice}! Recording a quick sample...", thread_id=thread_id)
+                sample = f"Good day, Boss. This is {choice.replace('bm_', '').title()}, reporting live from La Casa del Contenido. Ready to brief you whenever you need."
+                threading.Thread(
+                    target=_send_kokoro_voice_note,
+                    args=(tg, chat_id, sample),
+                    kwargs={"voice": choice, "caption": f"🇬🇧 Voice Sample: {choice}", "thread_id": thread_id},
+                    daemon=True,
+                ).start()
+                return
+            card, kb = _voice_picker_card()
+            tg.send_message(chat_id, card, reply_markup=kb, thread_id=thread_id)
+        except Exception as exc:
+            tg.send_message(chat_id, f"❌ Voice studio error: {exc}", thread_id=thread_id)
         return
 
     if cmd == "/title":
@@ -1375,6 +1474,22 @@ def handle_callback(
         tg.answer_callback(cb_id, f"Color: {cname}")
         card, kb = _draft_card(d, locked_channel=bool(locked_ch))
         tg.send_message(chat_id, card, reply_markup=kb, thread_id=thread_id)
+    elif data.startswith("setvoice:"):
+        vname = data.split(":", 1)[1]
+        try:
+            from voice_studio import save_voice_prefs
+
+            save_voice_prefs(vname)
+            tg.answer_callback(cb_id, f"Voice set to {vname}! Generating sample...")
+            sample = f"Good day, Boss. This is {vname.replace('bm_', '').title()}, reporting live from La Casa del Contenido. Your British executive briefing voice is now active."
+            threading.Thread(
+                target=_send_kokoro_voice_note,
+                args=(tg, chat_id, sample),
+                kwargs={"voice": vname, "caption": f"🇬🇧 Active Report Voice: {vname}", "thread_id": thread_id},
+                daemon=True,
+            ).start()
+        except Exception as exc:
+            tg.answer_callback(cb_id, f"Error: {str(exc)[:100]}")
 
 
 def run_bot_forever() -> int:
