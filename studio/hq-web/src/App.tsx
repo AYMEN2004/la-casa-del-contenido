@@ -1753,6 +1753,11 @@ export const App: React.FC = () => {
                         {p.verify_report?.error ? (
                           <div style={{ fontSize: 9.5, color: "#fda4af" }}>{p.verify_report.error}</div>
                         ) : null}
+                        {p.verify_report?.checks && p.verify_report.checks.length > 0 ? (
+                          <div style={{ fontSize: 9.5, color: "#6ee7b7" }}>
+                            {p.verify_report.checks.map((c) => `${c.ok ? "✅" : "❌"} ${c.name}`).join(" • ")}
+                          </div>
+                        ) : null}
 
                         <div className="btn-row" style={{ marginTop: 4 }}>
                           {p.status === "proposed" || p.status === "failed" ? (

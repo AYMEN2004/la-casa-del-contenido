@@ -60,7 +60,7 @@ FORBIDDEN_PATH_PATTERNS = (
 
 sys.path.insert(0, str(AGENTS_DIR))
 from bus import StudioBus  # noqa: E402
-from vision_brain import detect_backend, palermo_rd_audit  # noqa: E402
+from vision_brain import DEFAULT_VISION_MODEL, detect_backend, palermo_rd_audit  # noqa: E402
 
 _RD_LOCK = threading.Lock()
 
@@ -357,6 +357,10 @@ def _run_sandbox_coding_cli(wt_path: Path, prompt: str, timeout_sec: int = 240) 
             return False, "`agy` CLI not found"
         cmd = [
             bin_path,
+            "--model",
+            DEFAULT_VISION_MODEL,
+            "--mode",
+            "accept-edits",
             "--disable-slash-commands",
             "--print-timeout",
             f"{timeout_sec}s",
@@ -476,11 +480,13 @@ def prototype_proposal(proposal_id: str) -> dict[str, Any]:
                 f"- Category: {prop['category']}\n"
                 f"- Plan: {prop['implementation_plan']}\n"
                 f"- Suggested files: {json.dumps(prop.get('target_files') or [])}\n\n"
-                "HARD SECURITY & QUALITY RULES:\n"
+                "HARD SECURITY & HEADLESS EXECUTION RULES:\n"
+                "- Use ONLY file-reading and file-editing tools (`read_file`, `edit_file`, `write_file`).\n"
+                "- DO NOT run ANY terminal/shell commands (`run_command`, `python`, `git`, `npm`, etc.) — headless mode denies shell commands, and our automated verification harness will run `py_compile`, `tsc && vite build`, `git diff`, and `git commit` immediately after you finish editing!\n"
                 "- Edit ONLY files inside this worktree directory.\n"
                 "- NEVER touch `.env`, `channels.json`, `private_chats/`, `profiles/`, or run `git push`.\n"
                 "- Keep changes surgical, portable (zero hardcoded user paths), and preserve existing functionality.\n"
-                "- Do NOT commit (the harness audits and commits after verification).\n"
+                "- When your edits are complete, briefly summarize the exact edits you made.\n"
             )
             ok_cli, cli_out = _run_sandbox_coding_cli(wt_path, build_prompt, timeout_sec=240)
 
@@ -497,11 +503,16 @@ def prototype_proposal(proposal_id: str) -> dict[str, Any]:
                 prop["worktree"] = str(wt_path)
                 prop["changed_files"] = changed_files
                 prop["diff_stat"] = diff_stat or "(no tracked diff)"
-                prop["verify_report"] = {**verify, "cli_ok": ok_cli, "cli_tail": cli_out[-400:]}
+                err_msg = verify.get("error") or (
+                    "No files were modified in the sandbox." if not changed_files else "Automated verification checks failed."
+                )
+                if cli_out and "permission" in cli_out.lower():
+                    err_msg = cli_out[-260:]
+                prop["verify_report"] = {**verify, "error": err_msg, "cli_ok": ok_cli, "cli_tail": cli_out[-400:]}
                 prop["updated_at"] = _utc_now()
                 save_rd_store(store)
                 _emit("error", f"Sandbox check failed for '{prop['title'][:40]}'")
-                return {"ok": False, "proposal": prop, "store": store}
+                return {"ok": False, "error": err_msg, "proposal": prop, "store": store}
 
             # Stage and commit inside the isolated dev branch ONLY (live `main` is STILL untouched!)
             subprocess.run(["git", "add", "-A"], cwd=str(wt_path), check=True, timeout=20)
