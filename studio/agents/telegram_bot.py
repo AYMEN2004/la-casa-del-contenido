@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """
-Organized Telegram Bot Controller (`studio/agents/telegram_bot.py`) — Control Your Studio From Your Phone!
+Organized Multi-Department Telegram Bot Controller (`studio/agents/telegram_bot.py`).
 
 Architecture & Security (aligned with `ai-agent-hq-architect` skill):
-  - ZERO external pip dependencies (pure Python stdlib `urllib.request` long-polling + multipart video upload).
+  - ZERO external bot SDK dependencies (pure Python stdlib `urllib.request` long-polling + multipart uploads).
   - ZERO secrets in code or chat: reads `studio/.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USERS`,
     `TELEGRAM_ALLOWED_CHATS`). Empty allowlist = REFUSES ALL COMMANDS (except safe read-only `/myid`).
-  - SINGLE-ENGINE RULE: Never executes `scraper_agent` or `editor_agent` directly — forwards all runs
-    cleanly to the local HQ server (`http://127.0.0.1:8787/api/manual/run` & `/api/ceo/run`).
-  - ATOMIC DRAFTS: Persists in-progress phone drafts in `studio/state/telegram_drafts.json` via `.tmp` + `os.replace`.
-  - AUTO VIDEO PREVIEW: When a run finishes rendering, automatically sends the finished `.mp4` Short
-    right back into your Telegram chat so you can watch it from bed!
-
-Works in BOTH direct private DM with your bot AND private Telegram Channels / Groups (`channel_post` supported)!
+  - MULTI-DEPARTMENT FORUM TOPICS (`message_thread_id`):
+      * Keeps every channel & department strictly isolated inside your private HQ Supergroup:
+        `🎬 <Channel Name>`, `📊 Executive Reports`, `🛠️ R&D — Palermo`, `🚨 Urgent Alerts`, `📖 Studio Manual`.
+      * Drafts are isolated per `(chat_id, thread_id)` and auto-bound to that topic's channel slug!
+  - 1-TAP VIDEO APPROVALS:
+      * Every Semi Production `.mp4` preview arrives with `✅ Approve & Stage Drafts` / `❌ Reject` buttons.
+      * Approval runs `publisher_agent.py` strictly in Safe Draft Mode (NEVER auto-live!).
+  - NATIVE `/` MENU + `/help` USER CATALOG + `/rd` (Palermo Harness² Audit) + `/report` (Executive PDF Report).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -27,17 +29,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 STUDIO_DIR = Path(__file__).resolve().parent.parent
 AGENTS_DIR = Path(__file__).resolve().parent
+STATE_DIR = STUDIO_DIR / "state"
+LOGS_DIR = STUDIO_DIR / "logs"
 ENV_PATH = STUDIO_DIR / ".env"
-DRAFTS_PATH = STUDIO_DIR / "state" / "telegram_drafts.json"
+DRAFTS_PATH = STATE_DIR / "telegram_drafts.json"
+TOPICS_PATH = STATE_DIR / "telegram_topics.json"
+APPROVALS_PATH = STATE_DIR / "telegram_approvals.json"
 TG_UPLOADS_DIR = STUDIO_DIR / "downloads" / "telegram_uploads"
 
 sys.path.insert(0, str(AGENTS_DIR))
-from bus import load_studio_config  # noqa: E402
+from bus import get_default_channel_slug, load_studio_config  # noqa: E402
 
 COLOR_MAP: dict[str, str] = {
     "cyan": "#00E5FF",
@@ -51,6 +58,22 @@ COLOR_MAP: dict[str, str] = {
 }
 
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+
+BOT_COMMANDS = [
+    {"command": "help", "description": "Full Studio User Catalog & simple quick guide"},
+    {"command": "status", "description": "Show current channel draft & launch buttons"},
+    {"command": "new", "description": "Start a fresh Manual video draft"},
+    {"command": "title", "description": "Set video title (/title Ranking Funniest ...)"},
+    {"command": "hook", "description": "Set optional Clip #1 Hook URL/path (/hook clear)"},
+    {"command": "style", "description": "Set Denver pacing & label notes"},
+    {"command": "color", "description": "Set title accent color (cyan, orange, yellow...)"},
+    {"command": "auto", "description": "Run Automatic Semi Production (/auto [idea])"},
+    {"command": "hq", "description": "Live 7-agent 3D HQ crew status"},
+    {"command": "rd", "description": "Ask Palermo to run a Harness² R&D audit"},
+    {"command": "report", "description": "Generate Executive Studio Summary & PDF report"},
+    {"command": "setup_topics", "description": "Create & organize all HQ Forum Group topics"},
+    {"command": "myid", "description": "Show your Telegram User, Chat & Topic IDs"},
+]
 
 
 # ---------------------------------------------------------------------------
@@ -111,32 +134,66 @@ def is_authorized(
 
 
 # ---------------------------------------------------------------------------
-# Atomic Draft Storage (`studio/state/telegram_drafts.json`)
+# Atomic Persistence (Drafts, Forum Topics Map, Pending Video Approvals)
 # ---------------------------------------------------------------------------
 
-_DRAFT_LOCK = threading.Lock()
+_STATE_LOCK = threading.Lock()
 
 
-def _load_drafts() -> dict[str, dict[str, Any]]:
-    if not DRAFTS_PATH.exists():
-        return {}
-    try:
-        return json.loads(DRAFTS_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-
-
-def _save_drafts(data: dict[str, dict[str, Any]]) -> None:
-    DRAFTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = DRAFTS_PATH.with_name(f"{DRAFTS_PATH.name}.{os.getpid()}.tmp")
+def _atomic_write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, DRAFTS_PATH)
+    os.replace(tmp, path)
 
 
-def default_draft() -> dict[str, Any]:
-    cfg = load_studio_config()
-    chs = cfg.get("channels") or []
-    first_slug = chs[0]["slug"] if chs else "channel1"
+def _read_json(path: Path, default: Any) -> Any:
+    if not path.exists():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def load_topics_map() -> dict[str, Any]:
+    return _read_json(TOPICS_PATH, {"hq_chat_id": None, "topics": {}})
+
+
+def save_topics_map(data: dict[str, Any]) -> None:
+    with _STATE_LOCK:
+        _atomic_write_json(TOPICS_PATH, data)
+
+
+def resolve_topic_route(role_or_channel: str) -> tuple[int | None, int | None]:
+    """Return `(hq_chat_id, thread_id)` for a channel slug (`channel:<slug>`) or department (`reports`, `rd`, `alerts`, `help`)."""
+    tm = load_topics_map()
+    hq_cid = tm.get("hq_chat_id")
+    topics = tm.get("topics") or {}
+    entry = topics.get(role_or_channel) or topics.get(f"channel:{role_or_channel}")
+    if hq_cid and isinstance(entry, dict) and entry.get("thread_id"):
+        return int(hq_cid), int(entry["thread_id"])
+    return None, None
+
+
+def _topic_channel_for(chat_id: int, thread_id: int | None) -> str | None:
+    if thread_id is None:
+        return None
+    tm = load_topics_map()
+    if tm.get("hq_chat_id") != chat_id:
+        return None
+    for info in (tm.get("topics") or {}).values():
+        if isinstance(info, dict) and info.get("thread_id") == thread_id and info.get("channel_slug"):
+            return str(info["channel_slug"])
+    return None
+
+
+def _draft_key(chat_id: int, thread_id: int | None = None) -> str:
+    return f"{chat_id}:{thread_id}" if thread_id else str(chat_id)
+
+
+def default_draft(channel_override: str | None = None) -> dict[str, Any]:
+    first_slug = channel_override or get_default_channel_slug()
     return {
         "channel": first_slug,
         "title": "",
@@ -148,55 +205,82 @@ def default_draft() -> dict[str, Any]:
     }
 
 
-def get_draft(chat_id: int) -> dict[str, Any]:
-    with _DRAFT_LOCK:
-        all_d = _load_drafts()
-        d = all_d.get(str(chat_id))
+def get_draft(chat_id: int, thread_id: int | None = None) -> dict[str, Any]:
+    locked_ch = _topic_channel_for(chat_id, thread_id)
+    key = _draft_key(chat_id, thread_id)
+    with _STATE_LOCK:
+        all_d = _read_json(DRAFTS_PATH, {})
+        d = all_d.get(key)
         if not d:
-            d = default_draft()
-            all_d[str(chat_id)] = d
-            _save_drafts(all_d)
+            d = default_draft(locked_ch)
+            all_d[key] = d
+            _atomic_write_json(DRAFTS_PATH, all_d)
+        elif locked_ch and d.get("channel") != locked_ch:
+            d["channel"] = locked_ch
+            all_d[key] = d
+            _atomic_write_json(DRAFTS_PATH, all_d)
         return dict(d)
 
 
-def update_draft(chat_id: int, patch: dict[str, Any]) -> dict[str, Any]:
-    with _DRAFT_LOCK:
-        all_d = _load_drafts()
-        cur = all_d.get(str(chat_id)) or default_draft()
+def update_draft(chat_id: int, patch: dict[str, Any], thread_id: int | None = None) -> dict[str, Any]:
+    locked_ch = _topic_channel_for(chat_id, thread_id)
+    key = _draft_key(chat_id, thread_id)
+    with _STATE_LOCK:
+        all_d = _read_json(DRAFTS_PATH, {})
+        cur = all_d.get(key) or default_draft(locked_ch)
         cur.update(patch)
-        all_d[str(chat_id)] = cur
-        _save_drafts(all_d)
+        if locked_ch:
+            cur["channel"] = locked_ch
+        all_d[key] = cur
+        _atomic_write_json(DRAFTS_PATH, all_d)
         return dict(cur)
 
 
-def reset_draft(chat_id: int) -> dict[str, Any]:
-    with _DRAFT_LOCK:
-        all_d = _load_drafts()
-        fresh = default_draft()
-        all_d[str(chat_id)] = fresh
-        _save_drafts(all_d)
+def reset_draft(chat_id: int, thread_id: int | None = None) -> dict[str, Any]:
+    locked_ch = _topic_channel_for(chat_id, thread_id)
+    key = _draft_key(chat_id, thread_id)
+    with _STATE_LOCK:
+        all_d = _read_json(DRAFTS_PATH, {})
+        fresh = default_draft(locked_ch)
+        all_d[key] = fresh
+        _atomic_write_json(DRAFTS_PATH, all_d)
         return dict(fresh)
+
+
+def save_pending_approval(rec: dict[str, Any]) -> str:
+    aid = f"ap_{int(time.time())}_{uuid.uuid4().hex[:4]}"
+    with _STATE_LOCK:
+        all_a = _read_json(APPROVALS_PATH, {})
+        all_a[aid] = {**rec, "id": aid, "status": "pending", "created_at": datetime.now().isoformat(timespec="seconds")}
+        # Keep most recent 40 approvals
+        if len(all_a) > 40:
+            for old_k in list(all_a.keys())[:-40]:
+                del all_a[old_k]
+        _atomic_write_json(APPROVALS_PATH, all_a)
+    return aid
+
+
+def get_approval(aid: str) -> dict[str, Any] | None:
+    with _STATE_LOCK:
+        all_a = _read_json(APPROVALS_PATH, {})
+        rec = all_a.get(aid)
+        return dict(rec) if isinstance(rec, dict) else None
+
+
+def update_approval(aid: str, patch: dict[str, Any]) -> None:
+    with _STATE_LOCK:
+        all_a = _read_json(APPROVALS_PATH, {})
+        if aid in all_a and isinstance(all_a[aid], dict):
+            all_a[aid].update(patch)
+            _atomic_write_json(APPROVALS_PATH, all_a)
 
 
 # ---------------------------------------------------------------------------
 # One-Shot Structured Message Parser (`/manual`)
 # ---------------------------------------------------------------------------
 
-def parse_manual_block(text: str) -> dict[str, Any]:
-    """
-    Parse an organized multi-line `/manual` message from Telegram:
-        /manual
-        channel: channel1
-        title: Ranking Funniest Orange Cat Moments
-        mode: semi
-        color: orange
-        style: preserve build-ups, orange vibe
-        hook: https://...
-        https://www.tiktok.com/...
-        https://www.instagram.com/reel/...
-        ...
-    """
-    draft = default_draft()
+def parse_manual_block(text: str, channel_override: str | None = None) -> dict[str, Any]:
+    draft = default_draft(channel_override)
     mode = "semi"
     clips: list[str] = []
 
@@ -205,7 +289,7 @@ def parse_manual_block(text: str) -> dict[str, Any]:
         if not line or line.lower().startswith("/manual"):
             continue
         low = line.lower()
-        if low.startswith("channel:"):
+        if low.startswith("channel:") and not channel_override:
             draft["channel"] = line.split(":", 1)[1].strip() or draft["channel"]
         elif low.startswith("title:"):
             draft["title"] = line.split(":", 1)[1].strip()
@@ -236,7 +320,7 @@ def parse_manual_block(text: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Telegram Bot API + Local HQ HTTP Client (Pure Stdlib)
+# Telegram Bot API + Local HQ HTTP Client (Pure Stdlib + Forum Topic Support)
 # ---------------------------------------------------------------------------
 
 class TelegramAPI:
@@ -251,18 +335,51 @@ class TelegramAPI:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8", errors="replace"))
 
-    def send_message(self, chat_id: int, text: str, reply_markup: dict[str, Any] | None = None) -> None:
+    def set_my_commands(self, commands: list[dict[str, str]]) -> bool:
+        try:
+            res = self.call("setMyCommands", {"commands": commands}, timeout=15)
+            return bool(res.get("ok"))
+        except Exception:
+            return False
+
+    def create_forum_topic(self, chat_id: int, name: str, icon_color: int | None = None) -> int | None:
+        body: dict[str, Any] = {"chat_id": chat_id, "name": name[:128]}
+        if icon_color is not None:
+            body["icon_color"] = icon_color
+        res = self.call("createForumTopic", body, timeout=20)
+        if res.get("ok") and isinstance(res.get("result"), dict):
+            return int(res["result"]["message_thread_id"])
+        return None
+
+    def pin_chat_message(self, chat_id: int, message_id: int) -> None:
+        try:
+            self.call("pinChatMessage", {"chat_id": chat_id, "message_id": message_id, "disable_notification": True}, timeout=15)
+        except Exception:
+            pass
+
+    def send_message(
+        self,
+        chat_id: int,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+        thread_id: int | None = None,
+    ) -> int | None:
         clean = mask_secrets(text, self.token)
-        # Split cleanly under Telegram's 4096 char limit
         chunks = [clean[i : i + 3900] for i in range(0, len(clean), 3900)] or ["(empty)"]
+        last_msg_id: int | None = None
         for idx, ch_txt in enumerate(chunks):
             body: dict[str, Any] = {"chat_id": chat_id, "text": ch_txt, "disable_web_page_preview": True}
+            if thread_id:
+                body["message_thread_id"] = thread_id
             if reply_markup and idx == len(chunks) - 1:
                 body["reply_markup"] = reply_markup
             try:
-                self.call("sendMessage", body, timeout=20)
+                res = self.call("sendMessage", body, timeout=20)
+                if res.get("ok") and isinstance(res.get("result"), dict):
+                    last_msg_id = int(res["result"].get("message_id", 0) or 0) or last_msg_id
             except Exception as exc:
                 print(f"[tg] sendMessage failed: {mask_secrets(str(exc), self.token)}", flush=True)
+        return last_msg_id
 
     def answer_callback(self, callback_id: str, text: str = "") -> None:
         try:
@@ -287,31 +404,47 @@ class TelegramAPI:
             print(f"[tg] download_file failed: {mask_secrets(str(exc), self.token)}", flush=True)
             return None
 
-    def send_video(self, chat_id: int, video_path: Path, caption: str = "") -> bool:
-        """Upload finished Short MP4 (<50 MB) directly back to the user's phone via multipart/form-data!"""
-        if not video_path.exists() or video_path.stat().st_size > 49 * 1024 * 1024:
+    def _send_multipart_file(
+        self,
+        method: str,
+        field_name: str,
+        mime_type: str,
+        chat_id: int,
+        file_path: Path,
+        *,
+        caption: str = "",
+        thread_id: int | None = None,
+        reply_markup: dict[str, Any] | None = None,
+        extra_fields: dict[str, str] | None = None,
+    ) -> bool:
+        if not file_path.exists() or file_path.stat().st_size > 49 * 1024 * 1024:
             return False
         boundary = f"----StudioHQBoundary{uuid.uuid4().hex}"
         parts: list[bytes] = []
 
         def add_field(name: str, value: str) -> None:
             parts.append(
-                f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode("utf-8")
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode("utf-8")
             )
 
         add_field("chat_id", str(chat_id))
-        add_field("supports_streaming", "true")
+        if thread_id:
+            add_field("message_thread_id", str(thread_id))
         if caption:
             add_field("caption", mask_secrets(caption[:1000], self.token))
+        if reply_markup:
+            add_field("reply_markup", json.dumps(reply_markup, ensure_ascii=False))
+        for k, v in (extra_fields or {}).items():
+            add_field(k, v)
 
         header = (
             f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="video"; filename="{video_path.name}"\r\n'
-            f"Content-Type: video/mp4\r\n\r\n"
+            f'Content-Disposition: form-data; name="{field_name}"; filename="{file_path.name}"\r\n'
+            f"Content-Type: {mime_type}\r\n\r\n"
         ).encode("utf-8")
-        body = b"".join(parts) + header + video_path.read_bytes() + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        body = b"".join(parts) + header + file_path.read_bytes() + f"\r\n--{boundary}--\r\n".encode("utf-8")
         req = urllib.request.Request(
-            f"{self.base}/sendVideo",
+            f"{self.base}/{method}",
             data=body,
             headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
             method="POST",
@@ -321,20 +454,74 @@ class TelegramAPI:
                 res = json.loads(resp.read().decode("utf-8", errors="replace"))
                 return bool(res.get("ok"))
         except Exception as exc:
-            print(f"[tg] sendVideo failed: {mask_secrets(str(exc), self.token)}", flush=True)
+            print(f"[tg] {method} failed: {mask_secrets(str(exc), self.token)}", flush=True)
             return False
+
+    def send_video(
+        self,
+        chat_id: int,
+        video_path: Path,
+        caption: str = "",
+        thread_id: int | None = None,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> bool:
+        return self._send_multipart_file(
+            "sendVideo",
+            "video",
+            "video/mp4",
+            chat_id,
+            video_path,
+            caption=caption,
+            thread_id=thread_id,
+            reply_markup=reply_markup,
+            extra_fields={"supports_streaming": "true"},
+        )
+
+    def send_document(
+        self,
+        chat_id: int,
+        doc_path: Path,
+        caption: str = "",
+        thread_id: int | None = None,
+    ) -> bool:
+        return self._send_multipart_file(
+            "sendDocument",
+            "document",
+            "application/pdf" if doc_path.suffix.lower() == ".pdf" else "application/octet-stream",
+            chat_id,
+            doc_path,
+            caption=caption,
+            thread_id=thread_id,
+        )
+
+    def send_voice(
+        self,
+        chat_id: int,
+        ogg_path: Path,
+        caption: str = "",
+        thread_id: int | None = None,
+    ) -> bool:
+        return self._send_multipart_file(
+            "sendVoice",
+            "voice",
+            "audio/ogg",
+            chat_id,
+            ogg_path,
+            caption=caption,
+            thread_id=thread_id,
+        )
 
 
 class HQClient:
     def __init__(self, base_url: str) -> None:
         self.base = base_url.rstrip("/")
 
-    def get(self, path: str) -> dict[str, Any]:
+    def get(self, path: str, timeout: int = 15) -> dict[str, Any]:
         req = urllib.request.Request(f"{self.base}{path}", method="GET")
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8", errors="replace"))
 
-    def post(self, path: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    def post(self, path: str, payload: dict[str, Any], timeout: int = 25) -> tuple[int, dict[str, Any]]:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
             f"{self.base}{path}",
@@ -343,7 +530,7 @@ class HQClient:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as exc:
             try:
@@ -354,7 +541,122 @@ class HQClient:
 
 
 # ---------------------------------------------------------------------------
-# Formatted Cards & Inline Keyboards
+# Comprehensive Plain-English `/help` User Catalog + Forum Topic Provisioning
+# ---------------------------------------------------------------------------
+
+def build_user_catalog_text() -> str:
+    cfg = load_studio_config()
+    chs = cfg.get("channels") or []
+    first_ch = chs[0]["display_name"] if chs else "Channel 01"
+    ch_names = ", ".join(f"{c['display_name']} ({c['handle']})" for c in chs) or "Channel 01"
+    return (
+        "📖 LA CASA DEL CONTENIDO — STUDIO USER CATALOG\n"
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+        "Simple cheat-sheet whenever you forget how anything works:\n\n"
+        "🏢 1. YOUR HQ DEPARTMENT ROOMS (FORUM TOPICS)\n"
+        "Each topic is strictly isolated so channels & reports never mix:\n"
+        f"• 🎬 {first_ch} — Channel 1 room. Drop 5 links, watch rendered .mp4 previews, and tap ✅ Approve & Stage Drafts!\n"
+        "• 📊 Executive Reports — Type /report anytime for studio stats + a downloadable PDF report (and future voice briefings).\n"
+        "• 🛠️ R&D — Palermo — Type /rd to ask Palermo to audit your logs & suggest safe Harness² upgrades.\n"
+        "• 🚨 Urgent Alerts — Login/CAPTCHA pauses, quota limits, or failed runs.\n"
+        "• 📖 Studio Manual — This guide (pinned so you can always find it!).\n\n"
+        "📱 2. MAKE A VIDEO MANUALLY (FROM BED — 4 STEPS)\n"
+        f"1️⃣ Go to your channel topic (e.g. 🎬 {first_ch}) or DM me.\n"
+        "2️⃣ Set the title:\n"
+        "    /title Ranking Funniest Cat Fails\n"
+        "3️⃣ Share 5 TikTok or Instagram links (one by one, or all in 1 message).\n"
+        "    • Want a custom Clip #1 Hook? Send /hook <url> (or upload a video with caption 'hook') + only 4 links.\n"
+        "    • Want custom pacing/vibe? Send /style keep build-ups, punchy labels.\n"
+        "4️⃣ Tap 🎬 Run Semi (Preview)!\n"
+        "    → Rio downloads your exact clips → Denver Vision-edits & renders → I send the finished .mp4 right here with:\n"
+        "       [ ✅ Approve & Stage Drafts ]  [ ❌ Reject / Skip ]\n"
+        "    → Tap ✅ Approve and Helsinki stages Safe Drafts across YouTube, TikTok, Instagram & Facebook (never auto-posts live!).\n\n"
+        "🤖 3. AUTOMATIC MODE (LET THE CREW DO EVERYTHING)\n"
+        "• Send /auto  (Berlin invents a fresh viral topic + Strategy Meeting)\n"
+        "• Or /auto orange cat heist  (give Berlin a direction)\n"
+        "• Renders the Short and sends the preview .mp4 right here for your 1-tap approval!\n\n"
+        "⚡ 4. POWER ONE-SHOT MESSAGE (/manual)\n"
+        "Paste everything in one message:\n"
+        "  /manual\n"
+        "  title: Ranking Wildest Cat Jumps\n"
+        "  color: orange\n"
+        "  style: keep jump build-ups\n"
+        "  https://tiktok.com/...\n"
+        "  (5 links total)\n\n"
+        "🛠️ 5. ALL QUICK COMMANDS\n"
+        "• /help — Open this catalog\n"
+        "• /status — View your current draft + buttons\n"
+        "• /new or /clear — Start a fresh draft\n"
+        "• /title <text> — Set video title\n"
+        "• /hook <url|clear> — Set or clear custom Clip #1 hook\n"
+        "• /style <notes> — Give Denver pacing/label notes\n"
+        "• /color <cyan|orange|yellow|purple|green|rose>\n"
+        "• /bait <on|off> — Toggle 1·2·3·6·4 engagement-bait ranks\n"
+        "• /auto [idea] — Launch Automatic Semi Production\n"
+        "• /hq — Live status of all 7 agents on your PC\n"
+        "• /rd [focus] — Ask Palermo to run a Harness² R&D audit\n"
+        "• /report — Generate Executive Studio Summary + PDF\n"
+        "• /myid — Show your Telegram User, Chat & Topic IDs\n\n"
+        f"📺 Active Channels: {ch_names}\n"
+        "🖥️ 3D HQ Dashboard on PC: http://127.0.0.1:8787"
+    )
+
+
+def setup_hq_forum_topics(tg: TelegramAPI, chat_id: int) -> dict[str, Any]:
+    """Create & bind organized department Topics inside the user's private Forum Supergroup."""
+    cfg = load_studio_config()
+    tm = load_topics_map()
+    if tm.get("hq_chat_id") != chat_id:
+        tm = {"hq_chat_id": chat_id, "topics": {}}
+    topics: dict[str, Any] = tm.setdefault("topics", {})
+    created: list[str] = []
+
+    # 1. One dedicated Topic per configured Channel (completely isolated!)
+    for ch in cfg.get("channels") or []:
+        slug = ch["slug"]
+        key = f"channel:{slug}"
+        if key not in topics:
+            name = f"🎬 {ch['display_name']}"
+            tid = tg.create_forum_topic(chat_id, name, icon_color=0x6FB9F0)
+            if tid:
+                topics[key] = {"thread_id": tid, "name": name, "role": "channel", "channel_slug": slug}
+                created.append(name)
+                card, kb = _draft_card(default_draft(slug), locked_channel=True)
+                tg.send_message(
+                    chat_id,
+                    f"📺 Welcome to {ch['display_name']} ({ch['handle']})!\n"
+                    "This department is isolated strictly to this channel.\n"
+                    "Share 5 links + /title, or send /auto to let the crew produce a Short for your 1-tap approval!\n\n" + card,
+                    reply_markup=kb,
+                    thread_id=tid,
+                )
+
+    # 2. Core HQ Departments
+    dept_specs = [
+        ("reports", "📊 Executive Reports", 0x8EEE98, "📊 Executive Reports Department\n\nType /report anytime for a live Studio Executive Summary + downloadable PDF report (and future voice briefings)."),
+        ("rd", "🛠️ R&D — Palermo", 0xFFD67E, "🛠️ Palermo's Harness² R&D Department\n\nType /rd (or /rd <focus>) to ask Palermo to audit real studio logs & suggest safe Git-sandboxed upgrades."),
+        ("alerts", "🚨 Urgent Alerts", 0xFB6F5F, "🚨 Urgent Alerts Room\n\nCAPTCHA/2FA pauses, quota limits, and critical pipeline alerts will appear here immediately."),
+        ("help", "📖 Studio Manual", 0xCB86DB, None),
+    ]
+    for key, name, color, welcome in dept_specs:
+        if key not in topics:
+            tid = tg.create_forum_topic(chat_id, name, icon_color=color)
+            if tid:
+                topics[key] = {"thread_id": tid, "name": name, "role": key}
+                created.append(name)
+                if key == "help":
+                    mid = tg.send_message(chat_id, build_user_catalog_text(), thread_id=tid)
+                    if mid:
+                        tg.pin_chat_message(chat_id, mid)
+                elif welcome:
+                    tg.send_message(chat_id, welcome, thread_id=tid)
+
+    save_topics_map(tm)
+    return {"ok": True, "hq_chat_id": chat_id, "created": created, "topics": topics}
+
+
+# ---------------------------------------------------------------------------
+# Formatted Cards, Executive PDF Report, & 1-Tap Video Approval Flow
 # ---------------------------------------------------------------------------
 
 def _channel_display(slug: str) -> str:
@@ -365,7 +667,7 @@ def _channel_display(slug: str) -> str:
     return slug
 
 
-def _draft_card(draft: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def _draft_card(draft: dict[str, Any], *, locked_channel: bool = False) -> tuple[str, dict[str, Any]]:
     has_hook = bool(draft.get("hook_source"))
     needed = 4 if has_hook else 5
     clips = draft.get("clip_urls") or []
@@ -374,7 +676,7 @@ def _draft_card(draft: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     lines = [
         "🎬 MANUAL PRODUCTION DRAFT",
         "━━━━━━━━━━━━━━━━━━━━",
-        f"📺 Channel: {_channel_display(draft['channel'])}",
+        f"📺 Channel: {_channel_display(draft['channel'])}" + (" 🔒" if locked_channel else ""),
         f"🏷️ Title: {draft['title'] or '(not set — send /title Your Title)'}",
         f"🎨 Color: {draft.get('topic_color', '#00E5FF')} | Bait ranks: {'ON (1·2·3·6·4)' if draft.get('engagement_bait', True) else 'OFF (1-5)'}",
         f"🪝 Hook: {draft['hook_source'][:52] + '…' if has_hook and len(str(draft['hook_source'])) > 52 else (draft['hook_source'] or 'None (5 real clips)')}",
@@ -389,7 +691,7 @@ def _draft_card(draft: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         lines.append("  (Share TikTok/IG links directly into this chat!)")
 
     if ready:
-        lines.append("\n✅ READY TO LAUNCH! Tap Semi (preview only) or Full (4-platform drafts):")
+        lines.append("\n✅ READY TO LAUNCH! Tap Semi (preview + 1-tap approve) or Full (direct drafts):")
     else:
         rem = max(0, needed - len(clips))
         todo = []
@@ -399,16 +701,17 @@ def _draft_card(draft: dict[str, Any]) -> tuple[str, dict[str, Any]]:
             todo.append(f"share {rem} more clip link(s)")
         lines.append("\n⏳ Still needed: " + " + ".join(todo))
 
+    row2 = [{"text": "🎨 Pick Color", "callback_data": "pick:color"}]
+    if not locked_channel:
+        row2.insert(0, {"text": "📺 Pick Channel", "callback_data": "pick:channel"})
+
     keyboard = {
         "inline_keyboard": [
             [
                 {"text": "🎬 Run Semi (Preview)", "callback_data": "run:semi"},
                 {"text": "🚀 Run Full (Drafts)", "callback_data": "run:full"},
             ],
-            [
-                {"text": "📺 Pick Channel", "callback_data": "pick:channel"},
-                {"text": "🎨 Pick Color", "callback_data": "pick:color"},
-            ],
+            row2,
             [
                 {"text": "↩️ Undo Last Clip", "callback_data": "draft:undo"},
                 {"text": "🗑️ Clear Draft", "callback_data": "draft:clear"},
@@ -418,9 +721,162 @@ def _draft_card(draft: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return "\n".join(lines), keyboard
 
 
-def _watch_and_deliver(tg: TelegramAPI, hq: HQClient, chat_id: int, label: str, prev_video_name: str | None) -> None:
-    """Wait for HQ pipeline to finish, then send the rendered Short MP4 straight back to Telegram!"""
-    deadline = time.time() + 900  # 15 min max watch
+def _generate_executive_report(hq: HQClient) -> tuple[str, Path | None]:
+    """Build a crisp text executive briefing AND an optional formatted PDF using reportlab."""
+    snap = hq.get("/api/snapshot", timeout=15)
+    rd = {}
+    try:
+        rd = hq.get("/api/rd/proposals", timeout=10).get("store") or {}
+    except Exception:
+        pass
+
+    jobs = snap.get("recent_jobs") or []
+    uploads = snap.get("recent_uploads") or []
+    videos = snap.get("videos") or []
+    sched = snap.get("scheduler") or {}
+    cfg = sched.get("config") or {}
+    done_jobs = sum(1 for j in jobs if j.get("status") == "completed")
+    ok_uploads = sum(1 for u in uploads if u.get("status") == "ok")
+    active_props = [p for p in (rd.get("proposals") or []) if p.get("status") not in ("discarded", "rolled_back")]
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = [
+        f"📊 EXECUTIVE STUDIO REPORT — {now_str}",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+        f"🏢 Studio: {snap.get('studio_name', 'La Casa del Contenido')}",
+        f"🎞️ Rendered Shorts Ready: {len(videos)}",
+        f"📎 Unique Clips Tracked: {snap.get('used_clips_count', 0)}",
+        f"🎬 Recent Jobs Completed: {done_jobs}/{len(jobs)}",
+        f"📤 Safe Drafts Staged: {ok_uploads}",
+        f"📅 Daily Automation: {cfg.get('mode', 'manual_only')} ({sched.get('next_run_label', 'paused')})",
+        f"🛠️ Palermo R&D Proposals: {len(active_props)} active (last audit: {rd.get('last_verdict') or 'none'})",
+        "",
+        "📺 Recent Shorts:",
+    ]
+    for v in videos[:6]:
+        lines.append(f"  • {v['name']} ({v.get('size_mb', '?')} MB)")
+    if not videos:
+        lines.append("  (No rendered videos yet)")
+
+    summary_text = "\n".join(lines)
+
+    # Generate crisp PDF report via reportlab (if installed)
+    pdf_path: Path | None = None
+    try:
+        from reportlab.lib.pagesizes import letter
+        from reportlab.pdfgen import canvas as rl_canvas
+
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        pdf_path = LOGS_DIR / f"executive-report-{datetime.now().strftime('%Y-%m-%d-%H%M')}.pdf"
+        c = rl_canvas.Canvas(str(pdf_path), pagesize=letter)
+        w_pg, h_pg = letter
+        c.setFillColorRGB(0.06, 0.09, 0.16)
+        c.rect(0, h_pg - 82, w_pg, 82, fill=1, stroke=0)
+        c.setFillColorRGB(0.95, 0.97, 1.0)
+        c.setFont("Helvetica-Bold", 18)
+        c.drawString(42, h_pg - 42, "La Casa del Contenido — Executive Studio Report")
+        c.setFont("Helvetica", 10)
+        c.setFillColorRGB(0.4, 0.85, 0.95)
+        c.drawString(42, h_pg - 62, f"Generated {now_str}  |  Automated Multi-Agent Shorts Company")
+
+        y = h_pg - 115
+        c.setFillColorRGB(0.1, 0.12, 0.18)
+        for raw_ln in lines[2:]:
+            clean_ln = re.sub(r"[^\x20-\x7E]", "", raw_ln.replace("•", "-")).strip()
+            if not clean_ln:
+                y -= 10
+                continue
+            is_hdr = clean_ln.endswith(":") and not clean_ln.startswith("-")
+            c.setFont("Helvetica-Bold" if is_hdr else "Helvetica", 11 if is_hdr else 10.5)
+            c.drawString(44, y, clean_ln[:95])
+            y -= 18
+            if y < 60:
+                c.showPage()
+                y = h_pg - 60
+        c.save()
+    except Exception:
+        pdf_path = None
+
+    return summary_text, pdf_path
+
+
+def _stage_approved_drafts(tg: TelegramAPI, chat_id: int, thread_id: int | None, approval: dict[str, Any]) -> None:
+    """Run Helsinki (`publisher_agent.py`) strictly in Safe Draft Mode for an owner-approved Short!"""
+    mp4_path = Path(str(approval.get("output_mp4") or ""))
+    manifest_path = Path(str(approval.get("manifest_path") or "")) if approval.get("manifest_path") else None
+    channel = str(approval.get("channel") or get_default_channel_slug())
+    title = str(approval.get("title") or mp4_path.stem)
+    job_id = str(approval.get("job_id") or f"tg-pub-{int(time.time())}")
+
+    if not mp4_path.exists():
+        tg.send_message(chat_id, f"❌ Could not find rendered video on disk: `{mp4_path.name}`", thread_id=thread_id)
+        return
+
+    tg.send_message(
+        chat_id,
+        f"📤 Approved! Helsinki is staging SAFE DRAFTS across YouTube, TikTok, Instagram & Facebook for:\n🏷️ {title}\n(Draft mode ONLY — never auto-published live!)",
+        thread_id=thread_id,
+    )
+
+    ticket_dir = STATE_DIR / "handoffs" / job_id
+    ticket_dir.mkdir(parents=True, exist_ok=True)
+    ticket_path = ticket_dir / "telegram_approved_publish.json"
+    out_path = ticket_dir / "telegram_approved_publish_result.json"
+
+    cfg = load_studio_config()
+    ch_cfg = next((c for c in cfg.get("channels", []) if c["slug"] == channel), cfg["channels"][0])
+    hashtags = ch_cfg.get("publishing", {}).get("hashtags") or ["#shorts", "#viral"]
+    caption = f"{title} — Which moment deserved #1? Drop your rank below! {' '.join(hashtags[:6])}"
+
+    ticket = {
+        "job_id": job_id,
+        "channel": channel,
+        "title": title,
+        "video_path": str(mp4_path),
+        "manifest_path": str(manifest_path) if manifest_path and manifest_path.exists() else None,
+        "caption": caption,
+        "hashtags": hashtags,
+        "live": False,  # HARD SAFETY LOCK: Telegram 1-tap approval stages SAFE DRAFTS only!
+        "dry_run": False,
+    }
+    _atomic_write_json(ticket_path, ticket)
+
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(AGENTS_DIR / "publisher_agent.py"), "--ticket", str(ticket_path), "--out", str(out_path)],
+            capture_output=True,
+            text=True,
+            timeout=360,
+        )
+        res: dict[str, Any] = {}
+        if out_path.exists():
+            res = _read_json(out_path, {})
+        plats = res.get("platforms") or {}
+        if plats:
+            rows = [f"• {p.upper()}: {info.get('status', '?')} ({info.get('detail') or info.get('error') or 'ok'})" for p, info in plats.items()]
+            tg.send_message(chat_id, "✅ Helsinki Draft Staging Complete:\n" + "\n".join(rows), thread_id=thread_id)
+        elif proc.returncode == 0:
+            tg.send_message(chat_id, f"✅ Helsinki finished staging Safe Drafts for '{title}'!", thread_id=thread_id)
+        else:
+            err = (proc.stderr or proc.stdout or f"exit {proc.returncode}")[-280:]
+            tg.send_message(chat_id, f"⚠️ Helsinki reported an issue:\n{err}", thread_id=thread_id)
+    except Exception as exc:
+        tg.send_message(chat_id, f"❌ Publisher error: {str(exc)[:220]}", thread_id=thread_id)
+
+
+def _watch_and_deliver(
+    tg: TelegramAPI,
+    hq: HQClient,
+    chat_id: int,
+    label: str,
+    prev_video_name: str | None,
+    *,
+    channel: str,
+    skip_publish: bool,
+    thread_id: int | None = None,
+) -> None:
+    """Wait for HQ pipeline to finish, then send the finished `.mp4` with 1-tap Approve/Reject buttons!"""
+    deadline = time.time() + 900
     time.sleep(5)
     while time.time() < deadline:
         try:
@@ -440,31 +896,68 @@ def _watch_and_deliver(tg: TelegramAPI, hq: HQClient, chat_id: int, label: str, 
                 status = latest_job.get("status", "finished")
                 title = latest_job.get("title") or label
                 if mp4_path and mp4_path.exists():
-                    tg.send_message(chat_id, f"✅ Finished: {title}\nStatus: {status}\nUploading preview video to your phone...")
-                    sent = tg.send_video(chat_id, mp4_path, caption=f"🎬 {title} ({round(mp4_path.stat().st_size / 1048576, 1)} MB)")
+                    tg.send_message(
+                        chat_id,
+                        f"✅ Finished: {title}\nStatus: {status}\nUploading preview video to your phone...",
+                        thread_id=thread_id,
+                    )
+                    approve_kb = None
+                    if skip_publish:
+                        aid = save_pending_approval(
+                            {
+                                "job_id": latest_job.get("job_id") or f"job-{int(time.time())}",
+                                "channel": channel,
+                                "title": title,
+                                "output_mp4": str(mp4_path),
+                                "manifest_path": latest_job.get("manifest_path"),
+                            }
+                        )
+                        approve_kb = {
+                            "inline_keyboard": [
+                                [
+                                    {"text": "✅ Approve & Stage Drafts", "callback_data": f"approve:{aid}"},
+                                    {"text": "❌ Reject / Skip", "callback_data": f"reject:{aid}"},
+                                ]
+                            ]
+                        }
+                    cap = f"🎬 {title} ({round(mp4_path.stat().st_size / 1048576, 1)} MB)" + (
+                        "\nTap ✅ Approve below to stage Safe Drafts on YT / TT / IG / FB!" if skip_publish else ""
+                    )
+                    sent = tg.send_video(chat_id, mp4_path, caption=cap, thread_id=thread_id, reply_markup=approve_kb)
                     if not sent:
-                        tg.send_message(chat_id, f"⚠️ Video rendered at `{mp4_path.name}` (watch in HQ SHORTS tab — file may exceed Telegram's 50MB limit).")
+                        tg.send_message(
+                            chat_id,
+                            f"⚠️ Video rendered at `{mp4_path.name}` (watch in HQ SHORTS tab — file may exceed Telegram's 50MB limit).",
+                            reply_markup=approve_kb,
+                            thread_id=thread_id,
+                        )
                 else:
-                    # Check if any agent reported an error
                     errs = [f"{a['name']}: {a['message']}" for a in snap.get("agents", []) if a.get("status") in ("error", "blocked")]
                     err_txt = ("\n" + "\n".join(errs)) if errs else ""
-                    tg.send_message(chat_id, f"⚠️ Job finished without a new MP4 (status={status}).{err_txt}")
+                    tg.send_message(chat_id, f"⚠️ Job finished without a new MP4 (status={status}).{err_txt}", thread_id=thread_id)
                 return
         except Exception:
             pass
         time.sleep(6)
-    tg.send_message(chat_id, "⏱️ Still rendering after 15 minutes — check the 3D HQ dashboard.")
+    tg.send_message(chat_id, "⏱️ Still rendering after 15 minutes — check the 3D HQ dashboard.", thread_id=thread_id)
 
 
-def _launch_manual_from_draft(tg: TelegramAPI, hq: HQClient, chat_id: int, draft: dict[str, Any], skip_publish: bool) -> None:
+def _launch_manual_from_draft(
+    tg: TelegramAPI,
+    hq: HQClient,
+    chat_id: int,
+    draft: dict[str, Any],
+    skip_publish: bool,
+    thread_id: int | None = None,
+) -> None:
     has_hook = bool(draft.get("hook_source"))
     needed = 4 if has_hook else 5
     clips = draft.get("clip_urls") or []
     if not draft.get("title", "").strip():
-        tg.send_message(chat_id, "❌ Set a title first! Example:\n/title Ranking Funniest Orange Cat Moments")
+        tg.send_message(chat_id, "❌ Set a title first! Example:\n/title Ranking Funniest Orange Cat Moments", thread_id=thread_id)
         return
     if len(clips) < needed:
-        tg.send_message(chat_id, f"❌ Need {needed} clip links ({len(clips)}/{needed} saved). Share {needed - len(clips)} more link(s)!")
+        tg.send_message(chat_id, f"❌ Need {needed} clip links ({len(clips)}/{needed} saved). Share {needed - len(clips)} more link(s)!", thread_id=thread_id)
         return
 
     prev_vid = None
@@ -473,7 +966,7 @@ def _launch_manual_from_draft(tg: TelegramAPI, hq: HQClient, chat_id: int, draft
         vids = snap.get("videos") or []
         prev_vid = vids[0]["name"] if vids else None
     except Exception:
-        tg.send_message(chat_id, "❌ Local 3D HQ server (127.0.0.1:8787) is offline! Start your PC HQ server first.")
+        tg.send_message(chat_id, "❌ Local 3D HQ server (127.0.0.1:8787) is offline! Start your PC HQ server first.", thread_id=thread_id)
         return
 
     code, res = hq.post(
@@ -491,25 +984,37 @@ def _launch_manual_from_draft(tg: TelegramAPI, hq: HQClient, chat_id: int, draft
         },
     )
     if code != 200 or not res.get("ok"):
-        tg.send_message(chat_id, f"❌ HQ refused job ({code}): {res.get('error', 'unknown error')}")
+        tg.send_message(chat_id, f"❌ HQ refused job ({code}): {res.get('error', 'unknown error')}", thread_id=thread_id)
         return
 
-    mode_str = "SEMI PRODUCTION (render + send preview)" if skip_publish else "FULL PRODUCTION (render + 4-platform drafts)"
+    mode_str = "SEMI PRODUCTION (preview + 1-tap approve)" if skip_publish else "FULL PRODUCTION (render + 4-platform drafts)"
     tg.send_message(
         chat_id,
         f"🚀 Launched {mode_str}!\n📺 {_channel_display(draft['channel'])}\n🏷️ {draft['title']}\n\nRio is downloading your exact links -> Denver will Vision-edit & render -> I'll send the finished video right here!",
+        thread_id=thread_id,
     )
-    reset_draft(chat_id)
+    reset_draft(chat_id, thread_id)
     threading.Thread(
         target=_watch_and_deliver,
         args=(tg, hq, chat_id, draft["title"], prev_vid),
+        kwargs={"channel": draft["channel"], "skip_publish": skip_publish, "thread_id": thread_id},
         daemon=True,
     ).start()
 
 
 # ---------------------------------------------------------------------------
-# Command & Update Router
+# Command & Update Router (Supports DM + Multi-Department Forum Topics!)
 # ---------------------------------------------------------------------------
+
+def _parse_cmd(text: str) -> tuple[str, str]:
+    """Extract normalized `/cmd` (stripping optional `@botname` suffix in groups) and remaining args."""
+    if not text.startswith("/"):
+        return "", text
+    parts = text.split(None, 1)
+    cmd_raw = parts[0].lower().split("@", 1)[0]
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    return cmd_raw, arg
+
 
 def handle_message(
     tg: TelegramAPI,
@@ -518,176 +1023,211 @@ def handle_message(
     allowed_users: set[int],
     allowed_chats: set[int],
 ) -> None:
-    chat_id = (msg.get("chat") or {}).get("id")
+    chat_obj = msg.get("chat") or {}
+    chat_id = chat_obj.get("id")
     user_id = (msg.get("from") or {}).get("id")
+    thread_id = msg.get("message_thread_id")
     if chat_id is None:
         return
     text = (msg.get("text") or msg.get("caption") or "").strip()
+    cmd, arg = _parse_cmd(text)
 
-    # Safe read-only ID lookup so the owner can easily put their ID into `studio/.env`
-    if text.lower().split()[0] in ("/myid", "/id") if text else False:
+    if cmd in ("/myid", "/id"):
+        tid_line = f"\n• topic_thread_id: {thread_id}" if thread_id else ""
         tg.send_message(
             chat_id,
-            f"🆔 Your Telegram IDs (copy into studio/.env — never share publicly):\n• user_id: {user_id}\n• chat_id: {chat_id}",
+            f"🆔 Your Telegram IDs (never share publicly):\n• user_id: {user_id}\n• chat_id: {chat_id}{tid_line}",
+            thread_id=thread_id,
         )
         return
 
     if not is_authorized(user_id, chat_id, allowed_users, allowed_chats):
         return  # Silent drop for unauthorized users!
 
-    # Handle direct video file sent from phone (e.g. AI hook MP4 or clip MP4!)
+    locked_ch = _topic_channel_for(chat_id, thread_id)
+
+    # Handle direct video file sent from phone (AI hook MP4 or clip MP4)
     video_obj = msg.get("video") or (msg.get("document") if str((msg.get("document") or {}).get("mime_type", "")).startswith("video/") else None)
     if video_obj and video_obj.get("file_id"):
         is_hook_vid = "hook" in text.lower()
-        tg.send_message(chat_id, "⬇️ Downloading your video from Telegram...")
+        tg.send_message(chat_id, "⬇️ Downloading your video from Telegram...", thread_id=thread_id)
         saved = tg.download_file(video_obj["file_id"], TG_UPLOADS_DIR, prefix="hook" if is_hook_vid else "clip")
         if not saved:
-            tg.send_message(chat_id, "❌ Could not download that video (check Telegram's 20MB bot download limit, or send a URL instead).")
+            tg.send_message(chat_id, "❌ Could not download that video (check Telegram's 20MB bot download limit, or send a URL instead).", thread_id=thread_id)
             return
-        d = get_draft(chat_id)
+        d = get_draft(chat_id, thread_id)
         if is_hook_vid:
-            d = update_draft(chat_id, {"hook_source": str(saved)})
-            tg.send_message(chat_id, f"🪝 Saved video as AI/Custom Hook! Now share 4 clip links + /title.")
+            d = update_draft(chat_id, {"hook_source": str(saved)}, thread_id)
+            tg.send_message(chat_id, "🪝 Saved video as AI/Custom Hook! Now share 4 clip links + /title.", thread_id=thread_id)
         else:
             clips = list(d.get("clip_urls") or [])
             clips.append(str(saved))
-            d = update_draft(chat_id, {"clip_urls": clips})
-        card, kb = _draft_card(d)
-        tg.send_message(chat_id, card, reply_markup=kb)
+            d = update_draft(chat_id, {"clip_urls": clips}, thread_id)
+        card, kb = _draft_card(d, locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, card, reply_markup=kb, thread_id=thread_id)
         return
 
     if not text:
         return
 
-    low = text.lower()
-    if low.startswith(("/start", "/help")):
-        help_txt = (
-            "🤖 LA CASA DEL CONTENIDO — Phone Controller\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "Control your PC Studio from bed:\n\n"
-            "1️⃣ Tap /new to start a Manual video draft\n"
-            "2️⃣ Share TikTok/IG links straight to this chat (auto-collected 1..5!)\n"
-            "3️⃣ Set title: /title Ranking Funniest Cat Heist Moments\n"
-            "4️⃣ Optional Hook: /hook <url> (or send a video with caption 'hook')\n"
-            "5️⃣ Optional Style: /style keep build-ups, orange theme\n"
-            "6️⃣ Tap 🎬 Run Semi (renders & sends preview here!) or 🚀 Run Full\n\n"
-            "⚡ Power Mode: paste /manual + channel/title/style/links in 1 message.\n"
-            "🤖 Auto Mode: /auto [optional idea] (runs Automatic Semi Production).\n"
-            "📊 /hq — live crew status | /status — current draft | /clear — reset."
-        )
-        d = get_draft(chat_id)
-        _, kb = _draft_card(d)
-        tg.send_message(chat_id, help_txt, reply_markup=kb)
+    if cmd in ("/start", "/help"):
+        d = get_draft(chat_id, thread_id)
+        _, kb = _draft_card(d, locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, build_user_catalog_text(), reply_markup=kb, thread_id=thread_id)
         return
 
-    if low.startswith("/new") or low.startswith("/clear"):
-        d = reset_draft(chat_id)
-        card, kb = _draft_card(d)
-        tg.send_message(chat_id, "🆕 Fresh manual draft ready!\n\n" + card, reply_markup=kb)
+    if cmd == "/setup_topics":
+        if not chat_obj.get("is_forum"):
+            tg.send_message(
+                chat_id,
+                "⚠️ Enable 'Topics' in this group's Edit settings first (and make me Admin with Manage Topics), then run /setup_topics again!",
+                thread_id=thread_id,
+            )
+            return
+        res = setup_hq_forum_topics(tg, chat_id)
+        names = ", ".join(res.get("created") or []) or "all department topics already exist"
+        tg.send_message(chat_id, f"✅ HQ Forum Topics organized!\nCreated: {names}", thread_id=thread_id)
         return
 
-    if low.startswith("/status"):
-        card, kb = _draft_card(get_draft(chat_id))
-        tg.send_message(chat_id, card, reply_markup=kb)
+    if cmd in ("/new", "/clear"):
+        d = reset_draft(chat_id, thread_id)
+        card, kb = _draft_card(d, locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, "🆕 Fresh manual draft ready!\n\n" + card, reply_markup=kb, thread_id=thread_id)
         return
 
-    if low.startswith("/hq"):
+    if cmd == "/status":
+        card, kb = _draft_card(get_draft(chat_id, thread_id), locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, card, reply_markup=kb, thread_id=thread_id)
+        return
+
+    if cmd == "/hq":
         try:
             snap = hq.get("/api/snapshot")
             running = "🟢 RUNNING" if snap.get("pipeline_running") else "⚪ IDLE"
             lines = [f"🏢 HQ Status: {running}", f"🎞️ Used clips: {snap.get('used_clips_count', 0)}"]
             for a in snap.get("agents", []):
                 lines.append(f"• {a['name']}: [{a['status']}] {a.get('message', '')[:60]}")
-            tg.send_message(chat_id, "\n".join(lines))
+            tg.send_message(chat_id, "\n".join(lines), thread_id=thread_id)
         except Exception as exc:
-            tg.send_message(chat_id, f"❌ HQ offline: {exc}")
+            tg.send_message(chat_id, f"❌ HQ offline: {exc}", thread_id=thread_id)
         return
 
-    if low.startswith("/title"):
-        val = text[6:].strip()
-        if not val:
-            tg.send_message(chat_id, "Usage: /title Ranking Funniest Orange Cat Moments")
-            return
-        d = update_draft(chat_id, {"title": val})
-        card, kb = _draft_card(d)
-        tg.send_message(chat_id, f"✅ Title set!\n\n{card}", reply_markup=kb)
+    if cmd == "/rd":
+        tg.send_message(chat_id, "🛠️ Palermo is running a Harness² evidence-only R&D audit...", thread_id=thread_id)
+        def _do_rd() -> None:
+            try:
+                code, res = hq.post("/api/rd/audit", {"focus": arg or None}, timeout=140)
+                if code != 200 or not res.get("ok"):
+                    tg.send_message(chat_id, f"❌ R&D audit failed: {res.get('error', 'error')}", thread_id=thread_id)
+                    return
+                verdict = res.get("verdict", "KEEP_BASE")
+                added = res.get("added") or []
+                lines = [f"🛠️ Palermo Harness² Verdict: {verdict}", res.get("summary") or ""]
+                for p in added:
+                    lines.append(f"\n• {p['title']} [{p['impact']}/{p['effort']}]\n  Evidence: {p.get('evidence', '')[:160]}")
+                if added:
+                    lines.append("\nOpen 3D HQ → R&D tab to click APPROVE & PROTOTYPE.")
+                tg.send_message(chat_id, "\n".join(lines), thread_id=thread_id)
+            except Exception as exc:
+                tg.send_message(chat_id, f"❌ R&D error: {str(exc)[:200]}", thread_id=thread_id)
+        threading.Thread(target=_do_rd, daemon=True).start()
         return
 
-    if low.startswith("/hook"):
-        val = text[5:].strip()
-        if val.lower() in ("clear", "none", "off", "-"):
-            d = update_draft(chat_id, {"hook_source": None})
-            card, kb = _draft_card(d)
-            tg.send_message(chat_id, "🧹 Hook cleared (back to 5 clip links).\n\n" + card, reply_markup=kb)
+    if cmd == "/report":
+        try:
+            summary_txt, pdf_path = _generate_executive_report(hq)
+            tg.send_message(chat_id, summary_txt, thread_id=thread_id)
+            if pdf_path and pdf_path.exists():
+                tg.send_document(chat_id, pdf_path, caption="📄 Executive Studio PDF Report", thread_id=thread_id)
+        except Exception as exc:
+            tg.send_message(chat_id, f"❌ Report error: {exc}", thread_id=thread_id)
+        return
+
+    if cmd == "/title":
+        if not arg:
+            tg.send_message(chat_id, "Usage: /title Ranking Funniest Orange Cat Moments", thread_id=thread_id)
             return
-        urls = URL_RE.findall(val)
-        hook_val = urls[0] if urls else val
+        d = update_draft(chat_id, {"title": arg}, thread_id)
+        card, kb = _draft_card(d, locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, f"✅ Title set!\n\n{card}", reply_markup=kb, thread_id=thread_id)
+        return
+
+    if cmd == "/hook":
+        if arg.lower() in ("clear", "none", "off", "-"):
+            d = update_draft(chat_id, {"hook_source": None}, thread_id)
+            card, kb = _draft_card(d, locked_channel=bool(locked_ch))
+            tg.send_message(chat_id, "🧹 Hook cleared (back to 5 clip links).\n\n" + card, reply_markup=kb, thread_id=thread_id)
+            return
+        urls = URL_RE.findall(arg)
+        hook_val = urls[0] if urls else arg
         if not hook_val:
-            tg.send_message(chat_id, "Usage: /hook <url or .mp4 path> (or send a video with caption 'hook', or /hook clear)")
+            tg.send_message(chat_id, "Usage: /hook <url or .mp4 path> (or send a video with caption 'hook', or /hook clear)", thread_id=thread_id)
             return
-        d = update_draft(chat_id, {"hook_source": hook_val})
-        card, kb = _draft_card(d)
-        tg.send_message(chat_id, f"🪝 Hook saved!\n\n{card}", reply_markup=kb)
+        d = update_draft(chat_id, {"hook_source": hook_val}, thread_id)
+        card, kb = _draft_card(d, locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, f"🪝 Hook saved!\n\n{card}", reply_markup=kb, thread_id=thread_id)
         return
 
-    if low.startswith("/style"):
-        val = text[6:].strip()
-        d = update_draft(chat_id, {"style_notes": val})
-        card, kb = _draft_card(d)
-        tg.send_message(chat_id, f"🎨 Style notes saved!\n\n{card}", reply_markup=kb)
+    if cmd == "/style":
+        d = update_draft(chat_id, {"style_notes": arg}, thread_id)
+        card, kb = _draft_card(d, locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, f"🎨 Style notes saved!\n\n{card}", reply_markup=kb, thread_id=thread_id)
         return
 
-    if low.startswith("/color"):
-        c = text[6:].strip().lower()
+    if cmd == "/color":
+        c = arg.lower()
         hex_c = COLOR_MAP.get(c, c if re.fullmatch(r"#[0-9a-f]{6}", c) else None)
         if not hex_c:
-            tg.send_message(chat_id, f"Available colors: {', '.join(COLOR_MAP.keys())} (or #RRGGBB)")
+            tg.send_message(chat_id, f"Available colors: {', '.join(COLOR_MAP.keys())} (or #RRGGBB)", thread_id=thread_id)
             return
-        d = update_draft(chat_id, {"topic_color": hex_c})
-        card, kb = _draft_card(d)
-        tg.send_message(chat_id, f"🎨 Topic color set to {hex_c}!\n\n{card}", reply_markup=kb)
+        d = update_draft(chat_id, {"topic_color": hex_c}, thread_id)
+        card, kb = _draft_card(d, locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, f"🎨 Topic color set to {hex_c}!\n\n{card}", reply_markup=kb, thread_id=thread_id)
         return
 
-    if low.startswith("/bait"):
-        b = text[5:].strip().lower()
-        val = b not in ("off", "false", "no", "0")
-        d = update_draft(chat_id, {"engagement_bait": val})
-        card, kb = _draft_card(d)
-        tg.send_message(chat_id, f"🔢 Engagement-bait numbering: {'ON' if val else 'OFF'}\n\n{card}", reply_markup=kb)
+    if cmd == "/bait":
+        val = arg.lower() not in ("off", "false", "no", "0")
+        d = update_draft(chat_id, {"engagement_bait": val}, thread_id)
+        card, kb = _draft_card(d, locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, f"🔢 Engagement-bait numbering: {'ON' if val else 'OFF'}\n\n{card}", reply_markup=kb, thread_id=thread_id)
         return
 
-    if low.startswith("/channel"):
-        slug = text[8:].strip().lower()
+    if cmd == "/channel":
+        if locked_ch:
+            tg.send_message(chat_id, f"🔒 This department topic is dedicated to {_channel_display(locked_ch)}!", thread_id=thread_id)
+            return
+        slug = arg.lower()
         cfg = load_studio_config()
         valid = [c["slug"] for c in cfg.get("channels", [])]
         if slug not in valid:
-            tg.send_message(chat_id, f"Available channels: {', '.join(valid)}")
+            tg.send_message(chat_id, f"Available channels: {', '.join(valid)}", thread_id=thread_id)
             return
-        d = update_draft(chat_id, {"channel": slug})
-        card, kb = _draft_card(d)
-        tg.send_message(chat_id, f"📺 Channel switched to {_channel_display(slug)}!\n\n{card}", reply_markup=kb)
+        d = update_draft(chat_id, {"channel": slug}, thread_id)
+        card, kb = _draft_card(d, locked_channel=False)
+        tg.send_message(chat_id, f"📺 Channel switched to {_channel_display(slug)}!\n\n{card}", reply_markup=kb, thread_id=thread_id)
         return
 
-    if low.startswith("/manual"):
-        parsed = parse_manual_block(text)
+    if cmd == "/manual":
+        parsed = parse_manual_block(text, channel_override=locked_ch)
         skip_pub = parsed.get("mode", "semi") != "full"
-        _launch_manual_from_draft(tg, hq, chat_id, parsed, skip_publish=skip_pub)
+        _launch_manual_from_draft(tg, hq, chat_id, parsed, skip_publish=skip_pub, thread_id=thread_id)
         return
 
-    if low.startswith("/auto"):
-        idea = text[5:].strip() or None
+    if cmd == "/auto":
+        idea = arg or None
+        ch_slug = get_draft(chat_id, thread_id)["channel"]
         prev_vid = None
         try:
             snap = hq.get("/api/snapshot")
             vids = snap.get("videos") or []
             prev_vid = vids[0]["name"] if vids else None
         except Exception:
-            tg.send_message(chat_id, "❌ Local 3D HQ server (127.0.0.1:8787) is offline!")
+            tg.send_message(chat_id, "❌ Local 3D HQ server (127.0.0.1:8787) is offline!", thread_id=thread_id)
             return
         code, res = hq.post(
             "/api/ceo/run",
             {
-                "channel": get_draft(chat_id)["channel"],
+                "channel": ch_slug,
                 "direction": idea,
                 "dry_run": False,
                 "skip_publish": True,
@@ -697,28 +1237,39 @@ def handle_message(
             },
         )
         if code != 200 or not res.get("ok"):
-            tg.send_message(chat_id, f"❌ HQ refused auto job: {res.get('error')}")
+            tg.send_message(chat_id, f"❌ HQ refused auto job: {res.get('error')}", thread_id=thread_id)
             return
-        tg.send_message(chat_id, f"🤖 Launched AUTOMATIC Semi Production (with Strategy Meeting){f' on: {idea}' if idea else ''}!\nI'll send the rendered Short right here when Denver finishes.")
-        threading.Thread(target=_watch_and_deliver, args=(tg, hq, chat_id, idea or "Auto Short", prev_vid), daemon=True).start()
+        tg.send_message(
+            chat_id,
+            f"🤖 Launched AUTOMATIC Semi Production (with Strategy Meeting) for {_channel_display(ch_slug)}{f' on: {idea}' if idea else ''}!\nI'll send the rendered Short right here with 1-tap Approve/Reject buttons when Denver finishes.",
+            thread_id=thread_id,
+        )
+        threading.Thread(
+            target=_watch_and_deliver,
+            args=(tg, hq, chat_id, idea or "Auto Short", prev_vid),
+            kwargs={"channel": ch_slug, "skip_publish": True, "thread_id": thread_id},
+            daemon=True,
+        ).start()
         return
 
-    # Auto-collect any shared TikTok/Instagram URLs straight into the active draft!
+    # Auto-collect any shared TikTok/Instagram URLs straight into this topic's isolated draft!
     found_urls = URL_RE.findall(text)
     if found_urls:
-        d = get_draft(chat_id)
+        d = get_draft(chat_id, thread_id)
         clips = list(d.get("clip_urls") or [])
         added = 0
         for u in found_urls:
             if u not in clips:
                 clips.append(u)
                 added += 1
-        d = update_draft(chat_id, {"clip_urls": clips})
-        card, kb = _draft_card(d)
-        tg.send_message(chat_id, f"✅ Added {added} clip link(s)!\n\n{card}", reply_markup=kb)
+        d = update_draft(chat_id, {"clip_urls": clips}, thread_id)
+        card, kb = _draft_card(d, locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, f"✅ Added {added} clip link(s)!\n\n{card}", reply_markup=kb, thread_id=thread_id)
         return
 
-    tg.send_message(chat_id, "Send TikTok/IG links directly, or tap /new, /title, /hook, /style, /status, or /help.")
+    # In private DM remind the user of commands; in a group topic stay quiet on casual notes unless it starts with `/`
+    if chat_obj.get("type") == "private" or text.startswith("/"):
+        tg.send_message(chat_id, "Send TikTok/IG links directly, or tap /help for the full Studio User Catalog!", thread_id=thread_id)
 
 
 def handle_callback(
@@ -732,33 +1283,61 @@ def handle_callback(
     user_id = (cb.get("from") or {}).get("id")
     msg = cb.get("message") or {}
     chat_id = (msg.get("chat") or {}).get("id")
+    thread_id = msg.get("message_thread_id")
     data = str(cb.get("data") or "")
 
     if chat_id is None or not is_authorized(user_id, chat_id, allowed_users, allowed_chats):
         tg.answer_callback(cb_id, "Unauthorized")
         return
 
+    locked_ch = _topic_channel_for(chat_id, thread_id)
+
+    if data.startswith("approve:"):
+        aid = data.split(":", 1)[1]
+        rec = get_approval(aid)
+        if not rec:
+            tg.answer_callback(cb_id, "Approval expired")
+            return
+        if rec.get("status") != "pending":
+            tg.answer_callback(cb_id, f"Already {rec.get('status')}")
+            return
+        update_approval(aid, {"status": "approved"})
+        tg.answer_callback(cb_id, "Approved! Staging Safe Drafts...")
+        threading.Thread(target=_stage_approved_drafts, args=(tg, chat_id, thread_id, rec), daemon=True).start()
+        return
+
+    if data.startswith("reject:"):
+        aid = data.split(":", 1)[1]
+        rec = get_approval(aid)
+        if rec and rec.get("status") == "pending":
+            update_approval(aid, {"status": "rejected"})
+            tg.answer_callback(cb_id, "Skipped — 0 uploads")
+            tg.send_message(chat_id, f"❌ Skipped '{rec.get('title')}' — nothing uploaded.", thread_id=thread_id)
+        else:
+            tg.answer_callback(cb_id, "Already handled")
+        return
+
     if data == "run:semi":
         tg.answer_callback(cb_id, "Launching Semi Production...")
-        _launch_manual_from_draft(tg, hq, chat_id, get_draft(chat_id), skip_publish=True)
+        _launch_manual_from_draft(tg, hq, chat_id, get_draft(chat_id, thread_id), skip_publish=True, thread_id=thread_id)
     elif data == "run:full":
         tg.answer_callback(cb_id, "Launching Full Draft Production...")
-        _launch_manual_from_draft(tg, hq, chat_id, get_draft(chat_id), skip_publish=False)
+        _launch_manual_from_draft(tg, hq, chat_id, get_draft(chat_id, thread_id), skip_publish=False, thread_id=thread_id)
     elif data == "draft:clear":
         tg.answer_callback(cb_id, "Draft cleared")
-        card, kb = _draft_card(reset_draft(chat_id))
-        tg.send_message(chat_id, "🗑️ Draft cleared.\n\n" + card, reply_markup=kb)
+        card, kb = _draft_card(reset_draft(chat_id, thread_id), locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, "🗑️ Draft cleared.\n\n" + card, reply_markup=kb, thread_id=thread_id)
     elif data == "draft:undo":
-        d = get_draft(chat_id)
+        d = get_draft(chat_id, thread_id)
         clips = list(d.get("clip_urls") or [])
         if clips:
             clips.pop()
-            d = update_draft(chat_id, {"clip_urls": clips})
+            d = update_draft(chat_id, {"clip_urls": clips}, thread_id)
             tg.answer_callback(cb_id, "Removed last clip")
         else:
             tg.answer_callback(cb_id, "No clips to undo")
-        card, kb = _draft_card(d)
-        tg.send_message(chat_id, card, reply_markup=kb)
+        card, kb = _draft_card(d, locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, card, reply_markup=kb, thread_id=thread_id)
     elif data == "pick:channel":
         tg.answer_callback(cb_id)
         cfg = load_studio_config()
@@ -766,13 +1345,13 @@ def handle_callback(
             [{"text": f"📺 {c['display_name']} ({c['handle']})", "callback_data": f"setch:{c['slug']}"}]
             for c in cfg.get("channels", [])
         ]
-        tg.send_message(chat_id, "Choose channel:", reply_markup={"inline_keyboard": rows})
+        tg.send_message(chat_id, "Choose channel:", reply_markup={"inline_keyboard": rows}, thread_id=thread_id)
     elif data.startswith("setch:"):
         slug = data.split(":", 1)[1]
-        d = update_draft(chat_id, {"channel": slug})
+        d = update_draft(chat_id, {"channel": slug}, thread_id)
         tg.answer_callback(cb_id, f"Channel: {slug}")
-        card, kb = _draft_card(d)
-        tg.send_message(chat_id, card, reply_markup=kb)
+        card, kb = _draft_card(d, locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, card, reply_markup=kb, thread_id=thread_id)
     elif data == "pick:color":
         tg.answer_callback(cb_id)
         kb = {
@@ -789,13 +1368,13 @@ def handle_callback(
                 ],
             ]
         }
-        tg.send_message(chat_id, "Choose title topic color:", reply_markup=kb)
+        tg.send_message(chat_id, "Choose title topic color:", reply_markup=kb, thread_id=thread_id)
     elif data.startswith("setcol:"):
         cname = data.split(":", 1)[1]
-        d = update_draft(chat_id, {"topic_color": COLOR_MAP.get(cname, "#00E5FF")})
+        d = update_draft(chat_id, {"topic_color": COLOR_MAP.get(cname, "#00E5FF")}, thread_id)
         tg.answer_callback(cb_id, f"Color: {cname}")
-        card, kb = _draft_card(d)
-        tg.send_message(chat_id, card, reply_markup=kb)
+        card, kb = _draft_card(d, locked_channel=bool(locked_ch))
+        tg.send_message(chat_id, card, reply_markup=kb, thread_id=thread_id)
 
 
 def run_bot_forever() -> int:
@@ -817,6 +1396,7 @@ def run_bot_forever() -> int:
 
     me = tg.call("getMe", timeout=15)
     bot_user = (me.get("result") or {}).get("username", "unknown")
+    tg.set_my_commands(BOT_COMMANDS)
     print(
         f"[telegram-bot] Online as @{bot_user} -> HQ {hq_url} | allowed_users={len(allowed_users)} allowed_chats={len(allowed_chats)}",
         flush=True,

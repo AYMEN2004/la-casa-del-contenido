@@ -345,22 +345,54 @@ def release_lock() -> None:
 # Optional Telegram Ping When Daily Short Completes
 # ---------------------------------------------------------------------------
 
-def _notify_telegram_if_configured(summary_text: str, mp4_path: Path | None = None) -> None:
+def _notify_telegram_if_configured(
+    summary_text: str,
+    mp4_path: Path | None = None,
+    *,
+    channel_slug: str | None = None,
+    is_alert: bool = False,
+    approval_info: dict[str, Any] | None = None,
+) -> None:
     try:
-        from telegram_bot import TelegramAPI, load_local_env, parse_id_set
+        from telegram_bot import TelegramAPI, load_local_env, parse_id_set, resolve_topic_route, save_pending_approval
 
         load_local_env()
         token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
         if not token:
             return
+        tg = TelegramAPI(token)
+        approve_kb = None
+        if approval_info and mp4_path and mp4_path.exists():
+            aid = save_pending_approval(approval_info)
+            approve_kb = {
+                "inline_keyboard": [
+                    [
+                        {"text": "✅ Approve & Stage Drafts", "callback_data": f"approve:{aid}"},
+                        {"text": "❌ Reject / Skip", "callback_data": f"reject:{aid}"},
+                    ]
+                ]
+            }
+        # Prefer routing cleanly into the channel's Forum Topic (or Urgent Alerts topic) if configured!
+        route_key = "alerts" if is_alert else (f"channel:{channel_slug}" if channel_slug else "reports")
+        hq_cid, tid = resolve_topic_route(route_key)
+        if hq_cid and tid:
+            tg.send_message(hq_cid, summary_text, thread_id=tid)
+            if mp4_path and mp4_path.exists():
+                cap = f"📅 Daily Automated Short: {mp4_path.name}" + (
+                    "\nTap ✅ Approve below to stage Safe Drafts on YT / TT / IG / FB!" if approve_kb else ""
+                )
+                sent = tg.send_video(hq_cid, mp4_path, caption=cap, thread_id=tid, reply_markup=approve_kb)
+                if not sent and approve_kb:
+                    tg.send_message(hq_cid, f"⚠️ Video rendered at `{mp4_path.name}` — tap below to stage Safe Drafts:", reply_markup=approve_kb, thread_id=tid)
+            return
+
         targets = sorted(parse_id_set(os.environ.get("TELEGRAM_ALLOWED_USERS")) | parse_id_set(os.environ.get("TELEGRAM_ALLOWED_CHATS")))
         if not targets:
             return
-        tg = TelegramAPI(token)
         for cid in targets[:2]:
             tg.send_message(cid, summary_text)
             if mp4_path and mp4_path.exists():
-                tg.send_video(cid, mp4_path, caption=f"📅 Daily Automated Short: {mp4_path.name}")
+                tg.send_video(cid, mp4_path, caption=f"📅 Daily Automated Short: {mp4_path.name}", reply_markup=approve_kb)
     except Exception as exc:
         log_scheduler(f"Telegram notify skipped: {exc}")
 
@@ -490,13 +522,27 @@ def run_scheduled_channel(channel_slug: str, cfg: dict[str, Any] | None = None) 
         mp4 = Path(result_rec["output_mp4"]) if result_rec.get("output_mp4") else None
         if result_rec["ok"]:
             mode_lbl = "Semi Production (Render Only)" if skip_publish else "Safe Drafts (YT/TT/IG/FB)"
+            ap_info = (
+                {
+                    "job_id": f"sched-{channel_slug}-{int(time.time())}",
+                    "channel": channel_slug,
+                    "title": result_rec.get("title") or "Daily Short",
+                    "output_mp4": str(mp4),
+                }
+                if skip_publish and mp4 and mp4.exists()
+                else None
+            )
             _notify_telegram_if_configured(
                 f"📅 Daily Automation Done ({mode_lbl})\n📺 {channel_slug}\n🏷️ {result_rec.get('title') or 'New Short'}",
                 mp4_path=mp4,
+                channel_slug=channel_slug,
+                approval_info=ap_info,
             )
         else:
             _notify_telegram_if_configured(
-                f"⚠️ Daily Automation Failed ({channel_slug}): {result_rec.get('error', 'unknown error')[:240]}"
+                f"⚠️ Daily Automation Failed ({channel_slug}): {result_rec.get('error', 'unknown error')[:240]}",
+                channel_slug=channel_slug,
+                is_alert=True,
             )
 
     return result_rec
