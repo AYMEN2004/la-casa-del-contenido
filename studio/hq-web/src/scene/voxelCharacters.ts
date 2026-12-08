@@ -127,6 +127,16 @@ export function buildVoxelCharacter(avatarType: AvatarType | string, accentHex: 
       shoes: "#090d16",
       headphones: "#ec4899", // Magenta Skill-Scout visor headset
     },
+    palermo: {
+      skin: "#e7be9c",
+      hair: "#2d1f16",
+      jacket: "#1e293b", // Slate tactical systems-engineer blazer
+      shirt: "#84cc16", // Electric lime Harness² accent shirt
+      pants: "#0f172a",
+      shoes: "#090d16",
+      beard: "#2b1d15",
+      goggles: "#84cc16", // Glowing lime engineering HUD visor
+    },
   };
 
   const p = palettes[avatarType] ?? palettes.rio;

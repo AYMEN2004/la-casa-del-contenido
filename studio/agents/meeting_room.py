@@ -97,6 +97,14 @@ def get_meeting_seats(channel_slug: str | None = None, channel_id: str = "channe
             "home_station": "skill_lab",
             "accent": "#ec4899",
         },
+        "systems-engineer": {
+            "seat": "meeting_8",
+            "name": "Palermo",
+            "role": "systems_engineer",
+            "channel_id": "hq",
+            "home_station": "rd_lab",
+            "accent": "#84cc16",
+        },
     }
 
 
@@ -286,6 +294,10 @@ def _build_real_war_room_turns(
     )
 
     slug = ch["slug"]
+    palermo_note = (
+        f"Systems healthy — tracking {real['used_clips']} clips & {real['rendered_count']} renders. "
+        "Any bottleneck from this run will be logged to R&D Lab for Harness² review."
+    )
     return [
         {"speaker_id": "ceo", "text": prof_open},
         {"speaker_id": "content-advisor", "text": berlin_pitch},
@@ -293,6 +305,7 @@ def _build_real_war_room_turns(
         {"speaker_id": f"{slug}-editor", "text": denver_plan},
         {"speaker_id": "shared-flow-agent", "text": nairobi_status},
         {"speaker_id": f"{slug}-publisher", "text": helsinki_plan},
+        {"speaker_id": "systems-engineer", "text": palermo_note},
         {"speaker_id": "ceo", "text": prof_close},
     ]
 
@@ -370,7 +383,7 @@ def run_meeting(
             "topic": agenda or "Drafting Episode Strategy...",
             "agenda": agenda or "Pre-Production Strategy Meeting",
             "seat_assignments": seat_map,
-            "total_turns": 7,
+            "total_turns": 8,
             "ts": _utc_now(),
         }
     )

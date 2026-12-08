@@ -28,9 +28,10 @@ export const STATION_COORDS: Record<string, StationCoord> = {
   scout_terminal: { x: -14.0, z: 2.7, facingY: Math.PI, seated: true, activity: "work" },
   edit_bay: { x: -9.1, z: 2.7, facingY: Math.PI, seated: true, activity: "work" },
   upload_tower: { x: -4.2, z: 2.7, facingY: Math.PI, seated: true, activity: "work" },
+  rd_lab: { x: 6.2, z: 10.8, facingY: Math.PI, seated: true, activity: "work" },
   skill_lab: { x: 13.8, z: 10.8, facingY: Math.PI, seated: true, activity: "work" },
 
-  // Executive Meeting Room (7 well-spaced chairs around the walnut conference table — NEVER used for random idle!)
+  // Executive Meeting Room (8 well-spaced chairs around the walnut conference table — NEVER used for random idle!)
   meeting_1: { x: 0.65, z: -8.8, facingY: Math.PI / 2, seated: true, activity: "meeting" },
   meeting_2: { x: 2.4, z: -10.5, facingY: 0, seated: true, activity: "meeting" },
   meeting_3: { x: 4.8, z: -10.5, facingY: 0, seated: true, activity: "meeting" },
@@ -38,6 +39,7 @@ export const STATION_COORDS: Record<string, StationCoord> = {
   meeting_5: { x: 2.1, z: -7.1, facingY: Math.PI, seated: true, activity: "meeting" },
   meeting_6: { x: 5.1, z: -7.1, facingY: Math.PI, seated: true, activity: "meeting" },
   meeting_7: { x: 3.6, z: -7.1, facingY: Math.PI, seated: true, activity: "meeting" },
+  meeting_8: { x: 3.6, z: -10.5, facingY: 0, seated: true, activity: "meeting" },
 
   // Rare Idle Break Spots (Cafeteria / Gaming Lounge / Restroom ONLY — NO meeting room!)
   cafe_counter: { x: 12.4, z: 0.9, facingY: Math.PI, seated: false, activity: "coffee" },
@@ -550,6 +552,7 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
   scene.add(
     makeOfficeChair(0.65, -8.8, Math.PI / 2, "#9f1239"),
     makeOfficeChair(2.4, -10.5, 0, "#334155"),
+    makeOfficeChair(3.6, -10.5, 0, "#4d7c0f"),
     makeOfficeChair(4.8, -10.5, 0, "#334155"),
     makeOfficeChair(6.55, -8.8, -Math.PI / 2, "#334155"),
     makeOfficeChair(2.1, -7.1, Math.PI, "#334155"),
@@ -838,11 +841,10 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
   recTrim.position.set(0.0, 1.08, 8.2);
   scene.add(lobbyRug, recDesk, recTrim, makePlant(-1.8, 11.4), makePlant(1.8, 11.4));
 
-  // --- 4C. FURNISHED FUTURE CHANNEL OFFICES 02 & 03 (Ready for scaling!) ---
+  // --- 4C. FURNISHED FUTURE CHANNEL OFFICE 02 (Ready for Channel 2 scaling!) ---
   const standbyTex = makeScreenTex("standby");
   [
     { name: "OFFICE 02", x: -6.4, w: 7.6, accent: "#38bdf8" },
-    { name: "OFFICE 03", x: 6.2, w: 7.4, accent: "#f59e0b" },
   ].forEach((off) => {
     const fl = new THREE.Mesh(
       new THREE.BoxGeometry(off.w, 0.04, 5.2),
@@ -868,6 +870,53 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
       makeOfficeChair(off.x + 1.6, 10.8, Math.PI, "#334155")
     );
   });
+
+  // --- 4C-2. R&D ENGINEERING LAB — PALERMO (x: 2.5 .. 9.9, z: 7.2 .. 12.5) ---
+  const rdFloor = new THREE.Mesh(
+    new THREE.BoxGeometry(7.4, 0.04, 5.2),
+    new THREE.MeshStandardMaterial({
+      map: makeTileFloorTex("#112118", "#0d1a13", "#09120d", 6, 4),
+      roughness: 0.78,
+    })
+  );
+  rdFloor.position.set(6.2, 0.185, 9.8);
+  rdFloor.receiveShadow = true;
+  scene.add(rdFloor);
+  addPartitionWithDoor(scene, 2.5, 9.9, 7.2, 6.2, 2.0, 2.2, true, "#84cc16");
+  const rdNeon = solid(7.2, 0.11, 0.2, "#84cc16", "#84cc16", 0.85);
+  rdNeon.position.set(6.2, 2.38, 7.2);
+  const rdSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.4, 0.62),
+    new THREE.MeshBasicMaterial({ map: makeSignTex("R&D LAB: PALERMO", "HARNESS² • GIT SANDBOX", "#84cc16") })
+  );
+  rdSign.position.set(6.2, 2.78, 7.28);
+
+  // Palermo's dual-monitor engineering workstation + glowing Blueprint Cube + sandbox server rack!
+  const rdPed = solid(1.05, 0.55, 1.05, "#14261c");
+  rdPed.position.set(3.75, 0.44, 9.6);
+  const rdCore = new THREE.Mesh(
+    new THREE.BoxGeometry(0.46, 0.46, 0.46),
+    new THREE.MeshStandardMaterial({ color: "#84cc16", emissive: "#84cc16", emissiveIntensity: 0.85, wireframe: true })
+  );
+  rdCore.position.set(3.75, 1.25, 9.6);
+  const rdRack = solid(0.75, 1.7, 0.68, "#111827");
+  rdRack.position.set(8.65, 1.02, 9.6);
+  const rdLed1 = solid(0.48, 0.09, 0.06, "#84cc16", "#84cc16", 0.9);
+  rdLed1.position.set(8.65, 1.35, 9.95);
+  const rdLed2 = solid(0.48, 0.09, 0.06, "#22d3ee", "#22d3ee", 0.9);
+  rdLed2.position.set(8.65, 0.95, 9.95);
+  scene.add(
+    rdNeon,
+    rdSign,
+    makeDesk(6.2, 9.45, 0, "#122119", makeScreenTex("omni"), true),
+    makeOfficeChair(6.2, 10.8, Math.PI, "#4d7c0f"),
+    rdPed,
+    rdCore,
+    rdRack,
+    rdLed1,
+    rdLed2
+  );
+  serverLights.push(rdLed1, rdLed2);
 
   // --- 4D. SKILL SCOUT LAB — TOKYO (x: 10.1 .. 17.5, z: 7.2 .. 12.5) ---
   const tokyoFloor = new THREE.Mesh(

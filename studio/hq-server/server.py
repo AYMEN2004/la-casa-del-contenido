@@ -37,6 +37,15 @@ OUTPUT_DIR = STUDIO_DIR / "output"
 sys.path.insert(0, str(AGENTS_DIR))
 from agent_chat import clear_private_chat, get_private_chat, send_private_chat  # noqa: E402
 from bus import EVENTS_PATH, StudioBus, get_default_channel_slug, load_studio_config  # noqa: E402
+from dev_engineer_agent import (  # noqa: E402
+    discard_proposal,
+    load_rd_store,
+    merge_proposal,
+    prototype_proposal,
+    queue_custom_proposal,
+    rollback_proposal,
+    run_rd_audit,
+)
 from scheduler import (  # noqa: E402
     compute_due_channels,
     get_scheduler_snapshot,
@@ -121,6 +130,15 @@ def get_crew_roster() -> dict[str, dict[str, Any]]:
             "accent": "#ec4899",
             "avatar_type": "tokyo",
             "bio": "Runs the Skill Scout Lab. Searches skills.sh via find-skills, vets candidates against our Windows 11 + Remotion + 3D HQ Obsidian context, and installs approved skills.",
+        },
+        "systems-engineer": {
+            "name": "Palermo",
+            "subtitle": "Systems Engineer (Harness² R&D)",
+            "office": "hq_rd",
+            "home_station": "rd_lab",
+            "accent": "#84cc16",
+            "avatar_type": "palermo",
+            "bio": "Chief Systems Engineer & Harness² R&D Lead. Audits real studio logs & owner taste, pitches evidence-only upgrades (KEEP_BASE when healthy), and prototypes approved builds strictly in isolated Git worktrees.",
         },
     }
 
@@ -461,6 +479,16 @@ class DirectChatClearRequest(BaseModel):
     clear_directives: bool = False
 
 
+class RdAuditRequest(BaseModel):
+    focus: str | None = None
+
+
+class RdCustomProposalRequest(BaseModel):
+    title: str
+    goal: str
+    category: str = "workflow"
+
+
 @app.get("/api/snapshot")
 async def api_snapshot() -> dict[str, Any]:
     return build_full_snapshot()
@@ -644,6 +672,71 @@ async def api_agent_chat_clear(agent_id: str, req: DirectChatClearRequest | None
     try:
         clear_dir = bool(req.clear_directives) if req else False
         return JSONResponse(clear_private_chat(agent_id, clear_directives=clear_dir))
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+
+@app.get("/api/rd/proposals")
+async def api_rd_proposals() -> dict[str, Any]:
+    return {"ok": True, "store": load_rd_store()}
+
+
+@app.post("/api/rd/audit")
+async def api_rd_audit(req: RdAuditRequest | None = None) -> JSONResponse:
+    focus = (req.focus or "").strip() or None if req else None
+    res = await asyncio.to_thread(run_rd_audit, focus)
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse(res, status_code=200 if res.get("ok") else 500)
+
+
+@app.post("/api/rd/propose")
+async def api_rd_propose(req: RdCustomProposalRequest) -> JSONResponse:
+    try:
+        res = queue_custom_proposal(req.title, req.goal, source="owner", category=req.category or "workflow")
+        await ws_manager.broadcast(build_full_snapshot())
+        return JSONResponse(res)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+@app.post("/api/rd/proposals/{proposal_id}/prototype")
+async def api_rd_prototype(proposal_id: str) -> JSONResponse:
+    """Owner-approved sandbox prototype inside isolated Git worktree (NEVER touches live main!)."""
+    try:
+        res = await asyncio.to_thread(prototype_proposal, proposal_id)
+        await ws_manager.broadcast(build_full_snapshot())
+        return JSONResponse(res, status_code=200 if res.get("ok") else 500)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+
+@app.post("/api/rd/proposals/{proposal_id}/merge")
+async def api_rd_merge(proposal_id: str) -> JSONResponse:
+    """Human-gated merge of a verified prototype branch into main."""
+    try:
+        res = await asyncio.to_thread(merge_proposal, proposal_id)
+        await ws_manager.broadcast(build_full_snapshot())
+        return JSONResponse(res)
+    except (ValueError, RuntimeError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+@app.post("/api/rd/proposals/{proposal_id}/rollback")
+async def api_rd_rollback(proposal_id: str) -> JSONResponse:
+    try:
+        res = await asyncio.to_thread(rollback_proposal, proposal_id)
+        await ws_manager.broadcast(build_full_snapshot())
+        return JSONResponse(res)
+    except (ValueError, RuntimeError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+@app.post("/api/rd/proposals/{proposal_id}/discard")
+async def api_rd_discard(proposal_id: str) -> JSONResponse:
+    try:
+        res = await asyncio.to_thread(discard_proposal, proposal_id)
+        await ws_manager.broadcast(build_full_snapshot())
+        return JSONResponse(res)
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
 

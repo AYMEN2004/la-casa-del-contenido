@@ -7,6 +7,7 @@ import type {
   LiveEvent,
   MeetingState,
   ProjectedLabel,
+  RdStore,
   SchedulerMode,
   SchedulerSnapshot,
   StudioSnapshot,
@@ -26,7 +27,7 @@ export const App: React.FC = () => {
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
   const [meeting, setMeeting] = useState<MeetingState | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"cmd" | "meet" | "skills" | "feed" | "videos">("cmd");
+  const [activeTab, setActiveTab] = useState<"cmd" | "meet" | "rd" | "skills" | "feed" | "videos">("cmd");
   const [camPreset, setCamPreset] = useState<CameraPreset>("overview");
   const [retroPixel, setRetroPixel] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
@@ -65,6 +66,14 @@ export const App: React.FC = () => {
   const [chatBusy, setChatBusy] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Palermo (Systems Engineer / Harness² R&D) interactive state
+  const [rdStore, setRdStore] = useState<RdStore | null>(null);
+  const [rdFocus, setRdFocus] = useState("");
+  const [rdCustomTitle, setRdCustomTitle] = useState("");
+  const [rdCustomGoal, setRdCustomGoal] = useState("");
+  const [rdBusy, setRdBusy] = useState(false);
+  const [rdToast, setRdToast] = useState<string | null>(null);
 
   // Tokyo (Skill Scout) interactive panel state
   const [tokyoNeed, setTokyoNeed] = useState("");
@@ -531,6 +540,115 @@ export const App: React.FC = () => {
     }
   }, [activeTab]);
 
+  const loadRdProposals = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/rd/proposals`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.store) setRdStore(data.store);
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "rd") {
+      loadRdProposals();
+    }
+  }, [activeTab]);
+
+  const triggerRdAudit = async () => {
+    setRdBusy(true);
+    setRdToast("Palermo is auditing logs & telemetry (Harness² evidence check)...");
+    applyCamera("rd");
+    try {
+      const res = await fetch(`${API_BASE}/api/rd/audit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ focus: rdFocus.trim() || null }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setRdToast(data.error || "R&D audit failed");
+      } else {
+        if (data.store) setRdStore(data.store);
+        setRdToast(
+          data.verdict === "KEEP_BASE"
+            ? "Verdict: KEEP_BASE — studio healthy, 0 changes recommended."
+            : `Verdict: PROPOSE — ${(data.added || []).length} new upgrade proposal(s) ready for approval.`
+        );
+      }
+    } catch (err) {
+      setRdToast(String(err));
+    } finally {
+      setRdBusy(false);
+    }
+  };
+
+  const submitCustomRdProposal = async () => {
+    const title = rdCustomTitle.trim();
+    const goal = rdCustomGoal.trim();
+    if (!title || !goal) {
+      setRdToast("Enter both a short title and what you want Palermo to build.");
+      return;
+    }
+    setRdBusy(true);
+    setRdToast(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/rd/propose`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, goal, category: "workflow" }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setRdToast(data.error || "Failed to queue proposal");
+      } else {
+        if (data.store) setRdStore(data.store);
+        setRdCustomTitle("");
+        setRdCustomGoal("");
+        setRdToast(`Queued '${title}' — click APPROVE & PROTOTYPE to build in Git sandbox.`);
+      }
+    } catch (err) {
+      setRdToast(String(err));
+    } finally {
+      setRdBusy(false);
+    }
+  };
+
+  const runRdProposalAction = async (
+    proposalId: string,
+    action: "prototype" | "merge" | "rollback" | "discard",
+    busyLabel: string
+  ) => {
+    setRdBusy(true);
+    setRdToast(busyLabel);
+    if (action === "prototype") applyCamera("rd");
+    try {
+      const res = await fetch(`${API_BASE}/api/rd/proposals/${encodeURIComponent(proposalId)}/${action}`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (data.store) setRdStore(data.store);
+      if (!res.ok || !data.ok) {
+        setRdToast(data.error || `Action '${action}' failed`);
+      } else if (action === "prototype") {
+        setRdToast("Sandbox prototype verified! Inspect diff below and click MERGE TO MAIN if you approve.");
+      } else if (action === "merge") {
+        setRdToast(`Merged (${data.merge_commit}) to main! Refresh HQ if UI changed.`);
+      } else if (action === "rollback") {
+        setRdToast(`Rolled back commit ${data.reverted} cleanly.`);
+      } else {
+        setRdToast("Proposal discarded & sandbox cleaned up.");
+      }
+    } catch (err) {
+      setRdToast(String(err));
+    } finally {
+      setRdBusy(false);
+    }
+  };
+
   const triggerTokyoScout = async () => {
     const q = tokyoNeed.trim();
     if (!q) {
@@ -762,6 +880,7 @@ export const App: React.FC = () => {
               ["meeting", "MEETING"],
               ["channel1", "LONA"],
               ["flow", "AI LAB"],
+              ["rd", "R&D"],
               ["tokyo", "TOKYO"],
               ["lounge", "LOUNGE"],
             ] as [CameraPreset, string][]
@@ -1040,6 +1159,13 @@ export const App: React.FC = () => {
               onClick={() => setActiveTab("meet")}
             >
               {meeting?.active ? "● MEET" : "MEET"}
+            </button>
+            <button
+              className={`drawer-tab ${activeTab === "rd" ? "active" : ""}`}
+              onClick={() => setActiveTab("rd")}
+              style={{ color: activeTab === "rd" ? "#a3e635" : undefined }}
+            >
+              R&D
             </button>
             <button
               className={`drawer-tab ${activeTab === "skills" ? "active" : ""}`}
@@ -1505,6 +1631,184 @@ export const App: React.FC = () => {
                   })
                 )}
                 <div ref={transcriptEndRef} />
+              </>
+            ) : null}
+
+            {activeTab === "rd" ? (
+              <>
+                <div className="control-box" style={{ borderColor: "#4d7c0f" }}>
+                  <div className="status-box-top">
+                    <span className="section-hdr" style={{ color: "#a3e635" }}>
+                      PALERMO • HARNESS² R&D LAB
+                    </span>
+                    <span className="status-dot done" />
+                  </div>
+                  <div style={{ fontSize: 10.5, color: "#cbd5e1", lineHeight: 1.4 }}>
+                    Evidence-only upgrades (defaults to <strong>KEEP_BASE</strong> when healthy). Approved builds run in
+                    an isolated <strong>Git worktree</strong> — live studio is never touched until you click{" "}
+                    <strong>MERGE</strong>.
+                  </div>
+                  <input
+                    type="text"
+                    className="px-input"
+                    value={rdFocus}
+                    onChange={(e) => setRdFocus(e.target.value)}
+                    placeholder="Optional focus (blank = auto telemetry audit)"
+                  />
+                  <button
+                    type="button"
+                    className="px-btn"
+                    style={{
+                      background: "#365314",
+                      borderColor: "#84cc16",
+                      color: "#ecfccb",
+                      padding: "7px 10px",
+                    }}
+                    disabled={rdBusy}
+                    onClick={triggerRdAudit}
+                  >
+                    {rdBusy ? "PALERMO WORKING..." : "RUN R&D AUDIT (HARNESS²)"}
+                  </button>
+                  {rdStore?.last_verdict ? (
+                    <div
+                      style={{
+                        fontSize: 10,
+                        padding: "5px 7px",
+                        background: "#0b140d",
+                        border: "1px solid #365314",
+                        color: rdStore.last_verdict === "KEEP_BASE" ? "#a3e635" : "#67e8f9",
+                      }}
+                    >
+                      <strong>Last Audit: {rdStore.last_verdict}</strong>
+                      {rdStore.last_summary ? ` — ${rdStore.last_summary}` : ""}
+                    </div>
+                  ) : null}
+                  {rdToast ? (
+                    <div style={{ fontSize: 10, color: "#bef264" }}>{rdToast}</div>
+                  ) : null}
+                </div>
+
+                <div className="control-box">
+                  <div className="section-hdr">QUEUE FEATURE FOR PALERMO</div>
+                  <input
+                    type="text"
+                    className="px-input"
+                    value={rdCustomTitle}
+                    onChange={(e) => setRdCustomTitle(e.target.value)}
+                    placeholder="Short title (e.g. Auto Audio Ducking)"
+                  />
+                  <textarea
+                    className="chat-textarea"
+                    style={{ minHeight: 46 }}
+                    value={rdCustomGoal}
+                    onChange={(e) => setRdCustomGoal(e.target.value)}
+                    placeholder="Describe what you want Palermo to prototype in his Git sandbox..."
+                  />
+                  <button
+                    type="button"
+                    className="px-btn cyan"
+                    disabled={rdBusy || !rdCustomTitle.trim() || !rdCustomGoal.trim()}
+                    onClick={submitCustomRdProposal}
+                  >
+                    QUEUE PROPOSAL
+                  </button>
+                </div>
+
+                <div className="section-hdr">
+                  PROPOSALS ({(rdStore?.proposals ?? []).filter((p) => p.status !== "discarded").length})
+                </div>
+
+                {(rdStore?.proposals ?? []).filter((p) => p.status !== "discarded").length === 0 ? (
+                  <div style={{ fontSize: 11, color: "#64748b" }}>
+                    No active proposals yet. Run a Harness² R&D audit or queue a feature above.
+                  </div>
+                ) : (
+                  (rdStore?.proposals ?? [])
+                    .filter((p) => p.status !== "discarded")
+                    .map((p) => (
+                      <div key={p.id} className="rd-card">
+                        <div className="status-box-top">
+                          <span style={{ fontWeight: 700, fontSize: 11, color: "#ecfccb" }}>{p.title}</span>
+                          <span className={`rd-badge ${p.status}`}>{p.status.replace("_", " ").toUpperCase()}</span>
+                        </div>
+                        <div style={{ fontSize: 9.5, color: "#94a3b8" }}>
+                          {p.category.toUpperCase()} • impact: {p.impact} • effort: {p.effort}
+                        </div>
+                        {p.evidence ? (
+                          <div style={{ fontSize: 10, color: "#cbd5e1" }}>
+                            <strong>Evidence:</strong> {p.evidence}
+                          </div>
+                        ) : null}
+                        {p.implementation_plan ? (
+                          <div style={{ fontSize: 10, color: "#94a3b8" }}>{p.implementation_plan.slice(0, 220)}</div>
+                        ) : null}
+                        {p.branch ? (
+                          <div style={{ fontSize: 9.5, color: "#67e8f9" }}>
+                            Branch: <code>{p.branch}</code> ({(p.changed_files ?? []).length} file(s))
+                          </div>
+                        ) : null}
+                        {p.diff_stat ? (
+                          <pre className="rd-diff">{p.diff_stat.slice(0, 260)}</pre>
+                        ) : null}
+                        {p.verify_report?.error ? (
+                          <div style={{ fontSize: 9.5, color: "#fda4af" }}>{p.verify_report.error}</div>
+                        ) : null}
+
+                        <div className="btn-row" style={{ marginTop: 4 }}>
+                          {p.status === "proposed" || p.status === "failed" ? (
+                            <button
+                              type="button"
+                              className="px-btn"
+                              style={{ background: "#365314", borderColor: "#84cc16", color: "#ecfccb", fontSize: 7.5 }}
+                              disabled={rdBusy}
+                              onClick={() =>
+                                runRdProposalAction(p.id, "prototype", `Palermo is prototyping '${p.title}' in isolated Git worktree...`)
+                              }
+                            >
+                              APPROVE & PROTOTYPE
+                            </button>
+                          ) : null}
+                          {p.status === "prototype_ready" ? (
+                            <button
+                              type="button"
+                              className="px-btn cyan"
+                              style={{ fontSize: 7.5, padding: "5px 6px" }}
+                              disabled={rdBusy}
+                              onClick={() =>
+                                runRdProposalAction(p.id, "merge", `Merging verified prototype '${p.title}' to main...`)
+                              }
+                            >
+                              MERGE TO MAIN
+                            </button>
+                          ) : null}
+                          {p.status === "merged" && p.merge_commit ? (
+                            <button
+                              type="button"
+                              className="px-btn amber"
+                              style={{ fontSize: 7.5, padding: "5px 6px" }}
+                              disabled={rdBusy}
+                              onClick={() =>
+                                runRdProposalAction(p.id, "rollback", `Rolling back commit ${p.merge_commit}...`)
+                              }
+                            >
+                              ROLLBACK ({p.merge_commit})
+                            </button>
+                          ) : null}
+                          {p.status !== "merged" && p.status !== "rolled_back" ? (
+                            <button
+                              type="button"
+                              className="px-btn"
+                              style={{ borderColor: "#be123c", color: "#fda4af", fontSize: 7.5 }}
+                              disabled={rdBusy}
+                              onClick={() => runRdProposalAction(p.id, "discard", "Discarding proposal & cleaning sandbox...")}
+                            >
+                              DISCARD
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))
+                )}
               </>
             ) : null}
 

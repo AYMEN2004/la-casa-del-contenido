@@ -14,7 +14,8 @@ export type AvatarType =
   | "rio"
   | "denver"
   | "helsinki"
-  | "tokyo";
+  | "tokyo"
+  | "palermo";
 
 export interface AgentRecord {
   agent_id: string;
@@ -192,11 +193,45 @@ export interface DirectChatState {
   session_turns: number;
 }
 
+export interface RdProposal {
+  id: string;
+  title: string;
+  source: string;
+  category: string;
+  impact: string;
+  effort: string;
+  evidence: string;
+  why_it_fits_owner: string;
+  target_files: string[];
+  implementation_plan: string;
+  verification_steps: string[];
+  status: "proposed" | "building" | "prototype_ready" | "merged" | "discarded" | "rolled_back" | "failed" | string;
+  branch?: string | null;
+  diff_stat?: string | null;
+  changed_files?: string[];
+  verify_report?: {
+    ok?: boolean;
+    error?: string;
+    checks?: Array<{ name: string; ok: boolean; detail?: string }>;
+  } | null;
+  merge_commit?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RdStore {
+  last_audit_at?: string | null;
+  last_verdict?: string | null;
+  last_summary?: string;
+  proposals: RdProposal[];
+}
+
 export type CameraPreset =
   | "overview"
   | "professor"
   | "meeting"
   | "flow"
   | "channel1"
+  | "rd"
   | "tokyo"
   | "lounge";

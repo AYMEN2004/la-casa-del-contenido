@@ -17,7 +17,7 @@ import {
 import { createLiveBoards, type LiveBoards } from "./liveBoards";
 import { buildVoxelCharacter, type VoxelCharacterRig } from "./voxelCharacters";
 
-type ZoneId = "prof" | "advisor" | "meeting" | "flow" | "lona" | "tokyo" | "gaming" | "cafe" | "restroom";
+type ZoneId = "prof" | "advisor" | "meeting" | "flow" | "lona" | "rd" | "tokyo" | "gaming" | "cafe" | "restroom";
 
 interface ManagedAgent {
   record: AgentRecord;
@@ -49,6 +49,7 @@ const CAMERA_PRESETS: Record<
   meeting: { pos: [14, 15, 2], target: [3.6, 1.2, -9.2], zoom: 1.95 },
   flow: { pos: [23, 15, 2], target: [13.3, 1.2, -8.8], zoom: 2.0 },
   channel1: { pos: [1, 15, 13], target: [-9.1, 1.0, 1.8], zoom: 1.8 },
+  rd: { pos: [15, 15, 19], target: [6.2, 1.1, 9.8], zoom: 2.0 },
   tokyo: { pos: [23, 15, 19], target: [13.8, 1.1, 9.8], zoom: 2.0 },
   lounge: { pos: [18, 16, 14], target: [8.8, 1.0, 1.8], zoom: 1.7 },
 };
@@ -68,6 +69,7 @@ function zoneOf(spot: string): ZoneId {
   if (spot === "advisor_desk") return "advisor";
   if (spot.startsWith("meeting_")) return "meeting";
   if (spot === "flow_studio") return "flow";
+  if (spot === "rd_lab") return "rd";
   if (spot === "skill_lab") return "tokyo";
   if (spot === "scout_terminal" || spot === "edit_bay" || spot === "upload_tower") return "lona";
   if (spot.startsWith("arcade_") || spot === "gaming_couch" || spot === "ping_pong") return "gaming";
@@ -151,6 +153,23 @@ function exitSpotToMainHall(spot: string): [number, number][] {
         [3.6, -6.0],
         [3.6, -5.0],
         [3.6, -3.5],
+      ];
+    case "meeting_8":
+      return [
+        [-0.3, -10.8],
+        [-0.3, -6.0],
+        [3.6, -5.0],
+        [3.6, -3.5],
+      ];
+    // R&D Engineering Lab (Palermo): walk around right side of desk -> north doorway (6.2, 7.2) -> south hall z = 6.2 -> vertical hall x = -0.5
+    case "rd_lab":
+      return [
+        [7.8, 10.8],
+        [7.8, 8.2],
+        [6.2, 7.2],
+        [6.2, 6.2],
+        [-0.5, 6.2],
+        [-0.5, -3.5],
       ];
     // Skill Lab (Tokyo): walk around right side of desk -> north doorway (13.8, 7.2) -> south hall z = 6.2 -> vertical hall x = -0.5
     case "skill_lab":
@@ -621,6 +640,8 @@ export class CompanyScene {
       r = ["ceo_desk", "advisor_desk", "#e11d48"];
     } else if (rec.agent_id === "shared-flow-agent") {
       r = ["advisor_desk", "flow_studio", "#06b6d4"];
+    } else if (rec.agent_id === "systems-engineer") {
+      r = ["ceo_desk", "rd_lab", "#84cc16"];
     } else if (rec.role === "scraper" || rec.agent_id.endsWith("-scraper")) {
       r = ["advisor_desk", "scout_terminal", "#f59e0b"];
     } else if (rec.role === "editor" || rec.agent_id.endsWith("-editor")) {

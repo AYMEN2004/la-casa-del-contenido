@@ -66,6 +66,8 @@ def resolve_agent_key(agent_id_or_key: str) -> str:
         return "helsinki"
     if raw in ("skill-scout", "tokyo"):
         return "tokyo"
+    if raw in ("systems-engineer", "palermo", "rd", "engineer", "dev"):
+        return "palermo"
     raise ValueError(f"Unknown studio agent: '{agent_id_or_key}'")
 
 
@@ -134,6 +136,17 @@ AGENT_META: dict[str, dict[str, str]] = {
             '- `{"type": "list_installed_skills", "params": {}}` — list locally installed agent skills.\n'
             '- `{"type": "scout_skills", "params": {"need": "<capability>"}}` — run a live `npx skills find` search on skills.sh.\n'
             '- `{"type": "install_skill", "params": {"package": "<owner/repo@skill>"}}` — install a specific skill globally ONLY if explicitly requested.'
+        ),
+    },
+    "palermo": {
+        "name": "Palermo",
+        "role": "systems_engineer",
+        "station": "rd_lab",
+        "channel_id": "hq",
+        "actions_help": (
+            '- `{"type": "list_proposals", "params": {}}` — list current R&D upgrade proposals and their statuses.\n'
+            '- `{"type": "run_rd_audit", "params": {"focus": "<optional focus>"}}` — run an evidence-only Harness² R&D audit (KEEP_BASE if healthy).\n'
+            '- `{"type": "queue_proposal", "params": {"title": "<short title>", "goal": "<exact spec>"}}` — add a custom upgrade proposal to the R&D inbox for owner approval before sandbox building.'
         ),
     },
 }
@@ -273,6 +286,31 @@ def _execute_role_action(agent_key: str, action: dict[str, Any] | None) -> dict[
                 res = run_install(pkg)
                 return {"type": atype, "ok": bool(res.get("ok")), "summary": f"Install {pkg}: {'OK' if res.get('ok') else res.get('error', 'failed')}"}
 
+        elif agent_key == "palermo":
+            if atype == "list_proposals":
+                from dev_engineer_agent import load_rd_store
+                st = load_rd_store()
+                props = st.get("proposals") or []
+                items = [f"{p['title']} [{p['status']}]" for p in props[:6]]
+                return {"type": atype, "ok": True, "summary": f"{len(props)} proposal(s): " + ("; ".join(items) if items else "none queued yet.")}
+            if atype == "run_rd_audit":
+                from dev_engineer_agent import run_rd_audit
+                focus = str(params.get("focus") or "").strip() or None
+                res = run_rd_audit(focus=focus)
+                return {
+                    "type": atype,
+                    "ok": bool(res.get("ok")),
+                    "summary": f"Verdict={res.get('verdict')} ({len(res.get('added') or [])} new proposal(s)): {str(res.get('summary') or '')[:160]}",
+                }
+            if atype == "queue_proposal":
+                from dev_engineer_agent import queue_custom_proposal
+                title = str(params.get("title") or "").strip()
+                goal = str(params.get("goal") or "").strip()
+                if not title or not goal:
+                    return {"type": atype, "ok": False, "summary": "Need both title and goal to queue a proposal."}
+                res = queue_custom_proposal(title, goal, source="owner_chat")
+                return {"type": atype, "ok": True, "summary": f"Queued '{res['proposal']['title']}' in R&D tab (awaiting your Approve & Prototype)."}
+
     except Exception as exc:
         return {"type": atype, "ok": False, "summary": f"Action error: {str(exc)[:200]}"}
     return None
@@ -335,6 +373,7 @@ def send_private_chat(agent_id_or_key: str, message: str) -> dict[str, Any]:
         "denver": f"{slug}-editor",
         "helsinki": f"{slug}-publisher",
         "tokyo": "skill-scout",
+        "palermo": "systems-engineer",
     }
     agent_id = id_map[agent_key]
     meta = AGENT_META[agent_key]

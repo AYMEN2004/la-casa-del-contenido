@@ -120,38 +120,38 @@ export function createLiveBoards(): LiveBoards {
     ctx.fillRect(12, 62, w - 24, 2);
 
     const list = agents.length > 0 ? agents : [];
-    list.slice(0, 7).forEach((ag, idx) => {
-      const y = 80 + idx * 23;
+    list.slice(0, 8).forEach((ag, idx) => {
+      const y = 76 + idx * 20;
       ctx.fillStyle = idx % 2 === 0 ? "#0f172a" : "#111b2e";
-      ctx.fillRect(12, y - 14, w - 24, 20);
+      ctx.fillRect(12, y - 13, w - 24, 18);
 
       // Online / status dot
       const dotCol = wsOnline ? statusDotColor(ag.status) : "#475569";
       ctx.fillStyle = dotCol;
-      ctx.fillRect(18, y - 8, 8, 8);
+      ctx.fillRect(18, y - 8, 7, 7);
 
       // Name
       ctx.fillStyle = ag.accent || "#f8fafc";
-      ctx.font = "bold 11px monospace";
-      ctx.fillText(trunc(ag.name.toUpperCase(), 13), 32, y);
+      ctx.font = "bold 10.5px monospace";
+      ctx.fillText(trunc(ag.name.toUpperCase(), 13), 31, y);
 
       // Status text
       ctx.fillStyle = dotCol;
-      ctx.font = "bold 10px monospace";
+      ctx.font = "bold 9.5px monospace";
       const stLabel = ag.status === "working" ? "WORKING" : ag.status.toUpperCase();
       ctx.fillText(trunc(stLabel, 10), 136, y);
 
       // Current task / message
       ctx.fillStyle = "#e2e8f0";
-      ctx.font = "10px monospace";
+      ctx.font = "9.5px monospace";
       ctx.fillText(trunc(ag.message || "Standing by", 38), 220, y);
 
       // Mini progress bar if working
       if (ag.status === "working") {
         ctx.fillStyle = "#1e293b";
-        ctx.fillRect(466, y - 8, 30, 7);
+        ctx.fillRect(466, y - 8, 30, 6);
         ctx.fillStyle = "#22d3ee";
-        ctx.fillRect(466, y - 8, Math.max(4, Math.round(30 * (ag.progress || 0.2))), 7);
+        ctx.fillRect(466, y - 8, Math.max(4, Math.round(30 * (ag.progress || 0.2))), 6);
       }
     });
 

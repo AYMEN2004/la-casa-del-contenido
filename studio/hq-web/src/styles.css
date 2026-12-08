@@ -358,7 +358,7 @@ body,
 
 .drawer-tabs {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   border-bottom: 1px solid var(--panel-border);
 }
 
@@ -864,4 +864,51 @@ body,
 .chat-textarea:focus {
   outline: none;
   border-color: var(--cyan);
+}
+
+/* Palermo Harness² R&D Proposals Cards */
+.rd-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  background: #0c1411;
+  border: 1px solid #365314;
+  border-left: 3px solid #84cc16;
+}
+
+.rd-badge {
+  font-family: var(--font-pixel);
+  font-size: 7px;
+  padding: 2px 5px;
+  border: 1px solid #4d7c0f;
+  color: #bef264;
+  background: rgba(132, 204, 22, 0.14);
+  white-space: nowrap;
+}
+.rd-badge.prototype_ready {
+  border-color: #22d3ee;
+  color: #67e8f9;
+  background: rgba(6, 182, 212, 0.18);
+}
+.rd-badge.merged {
+  border-color: #10b981;
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.18);
+}
+.rd-badge.failed {
+  border-color: #e11d48;
+  color: #fda4af;
+  background: rgba(225, 29, 72, 0.16);
+}
+
+.rd-diff {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: #94a3b8;
+  background: #070b12;
+  padding: 5px;
+  border: 1px solid #1e293b;
+  overflow-x: auto;
+  white-space: pre-wrap;
 }
