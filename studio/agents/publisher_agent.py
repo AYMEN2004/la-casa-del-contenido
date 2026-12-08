@@ -251,6 +251,17 @@ def publish_tiktok(browser: Any, video_path: Path, caption: str, draft_mode: boo
     return {"ok": True, "platform": "tiktok", "mode": "public", "post_url": pg.url}
 
 
+def _dismiss_instagram_reels_modal(page: Any) -> None:
+    """Dismiss late-appearing 'Video posts are now shared as reels' OK modal if visible."""
+    ok_btn = page.locator("button:has-text('OK')").first
+    try:
+        if ok_btn.count() > 0 and ok_btn.is_visible(timeout=1500):
+            ok_btn.click()
+            page.wait_for_timeout(500)
+    except Exception:
+        pass
+
+
 def publish_instagram(browser: Any, video_path: Path, caption: str, draft_mode: bool = True) -> dict[str, Any]:
     pg = find_or_open_tab(browser, "instagram.com", "https://www.instagram.com/")
     pg.wait_for_load_state("domcontentloaded", timeout=15000)
@@ -271,14 +282,7 @@ def publish_instagram(browser: Any, video_path: Path, caption: str, draft_mode: 
     pg.wait_for_timeout(2500)
 
     # Dismiss "Video posts are now shared as reels" info modal
-    ok_btn = pg.locator("button:has-text('OK')").first
-    if ok_btn.count() > 0:
-        try:
-            if ok_btn.is_visible(timeout=1500):
-                ok_btn.click()
-                pg.wait_for_timeout(500)
-        except Exception:
-            pass
+    _dismiss_instagram_reels_modal(pg)
 
     # CRITICAL: Switch crop to ORIGINAL / 9:16 so Instagram does NOT crop our 1080x1920 Short to 1:1 square!
     crop_btn = pg.locator("button:has(svg[aria-label='Select crop']), svg[aria-label='Select crop']").first
@@ -294,12 +298,20 @@ def publish_instagram(browser: Any, video_path: Path, caption: str, draft_mode: 
             pass
 
     for _ in range(2):
+        _dismiss_instagram_reels_modal(pg)
         nxt = pg.locator("div[role='button']:has-text('Next'), button:has-text('Next')").first
-        if nxt.count() > 0:
+        try:
+            nxt.wait_for(state="visible", timeout=8000)
             nxt.click()
             pg.wait_for_timeout(1200)
+        except Exception:
+            break
 
-    cap_box = pg.locator("div[aria-label='Write a caption...'], textarea[aria-label='Write a caption...']").first
+    cap_box = pg.locator(
+        "div[aria-label*='Write a caption' i], "
+        "textarea[aria-label*='Write a caption' i], "
+        "div[role='dialog'] div[role='textbox'][contenteditable='true']"
+    ).first
     cap_box.wait_for(state="visible", timeout=12000)
     cap_box.click()
     pg.keyboard.insert_text(caption)
