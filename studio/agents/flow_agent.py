@@ -37,6 +37,7 @@ import base64
 import json
 import os
 import re
+import struct
 import subprocess
 import time
 from pathlib import Path
@@ -626,23 +627,101 @@ def configure_and_verify_flow_settings(
 # Upload, Download (CORS-Free), and FFprobe Media Verification
 # ---------------------------------------------------------------------------
 
+def _set_file_via_trigger(page: Any, trigger: Any, asset: Path) -> None:
+    if not asset.exists():
+        raise FileNotFoundError(f"Asset file not found: {asset}")
+    trigger.click()
+    page.wait_for_timeout(600)
+    file_input = page.locator("input[type='file']").first
+    if file_input.count() > 0:
+        file_input.set_input_files(str(asset))
+        page.wait_for_timeout(2500)
+    else:
+        up_btn = page.locator("button:has-text('Upload'), [role='menuitem']:has-text('Upload')").first
+        with page.expect_file_chooser(timeout=8000) as fc_info:
+            up_btn.click()
+        fc_info.value.set_files(str(asset))
+        page.wait_for_timeout(2500)
+
+
+def _find_visible_locator(page: Any, selectors: list[str], *, nth: int = 0) -> Any | None:
+    for sel in selectors:
+        loc = page.locator(sel)
+        cnt = loc.count()
+        if cnt <= nth:
+            continue
+        cand = loc.nth(nth)
+        try:
+            if cand.is_visible():
+                return cand
+        except Exception:
+            continue
+    return None
+
+
 def _upload_ingredients(page: Any, ingredients: list[Path]) -> None:
     for asset in ingredients:
         if not asset.exists():
             raise FileNotFoundError(f"Ingredient file not found: {asset}")
         add_btn = page.locator("button[aria-label='Add ingredients to the prompt box']").first
-        add_btn.click()
-        page.wait_for_timeout(600)
-        file_input = page.locator("input[type='file']").first
-        if file_input.count() > 0:
-            file_input.set_input_files(str(asset))
-            page.wait_for_timeout(2500)
-        else:
-            up_btn = page.locator("button:has-text('Upload'), [role='menuitem']:has-text('Upload')").first
-            with page.expect_file_chooser(timeout=8000) as fc_info:
-                up_btn.click()
-            fc_info.value.set_files(str(asset))
-            page.wait_for_timeout(2500)
+        _set_file_via_trigger(page, add_btn, asset)
+
+
+def _upload_frames(page: Any, start_frame: Path | None, end_frame: Path | None = None) -> None:
+    """Attach start_frame (and optional end_frame) in Flow's `Frames` video submode."""
+    if start_frame is not None and not start_frame.exists():
+        raise FileNotFoundError(f"Start frame file not found: {start_frame}")
+    if end_frame is not None and not end_frame.exists():
+        raise FileNotFoundError(f"End frame file not found: {end_frame}")
+
+    if start_frame is not None:
+        start_trigger = _find_visible_locator(
+            page,
+            [
+                "button[aria-label*='start frame' i]",
+                "button[aria-label*='first frame' i]",
+                "[role='button'][aria-label*='start frame' i]",
+                "button:has-text('Start frame')",
+                "button:has-text('First frame')",
+                "button:has-text('Start')",
+                "button[aria-label*='frame' i]",
+                "button[aria-label='Add ingredients to the prompt box']",
+            ],
+            nth=0,
+        )
+        if start_trigger is None:
+            raise RuntimeError("Could not locate Flow start-frame upload trigger in Frames submode.")
+        _set_file_via_trigger(page, start_trigger, start_frame)
+
+    if end_frame is not None:
+        end_trigger = _find_visible_locator(
+            page,
+            [
+                "button[aria-label*='end frame' i]",
+                "button[aria-label*='last frame' i]",
+                "[role='button'][aria-label*='end frame' i]",
+                "button:has-text('End frame')",
+                "button:has-text('Last frame')",
+                "button:has-text('End')",
+            ],
+            nth=0,
+        )
+        if end_trigger is None:
+            end_trigger = _find_visible_locator(
+                page,
+                [
+                    "button[aria-label*='frame' i]",
+                    "button[aria-label='Add ingredients to the prompt box']",
+                ],
+                nth=1,
+            ) or _find_visible_locator(
+                page,
+                ["button[aria-label='Add ingredients to the prompt box']"],
+                nth=0,
+            )
+        if end_trigger is None:
+            raise RuntimeError("Could not locate Flow end-frame upload trigger in Frames submode.")
+        _set_file_via_trigger(page, end_trigger, end_frame)
 
 
 def _download_flow_asset(page: Any, src: str, dest: Path) -> int:
@@ -985,12 +1064,18 @@ def generate_in_flow(
     model: str | None = None,
     thinking_level: str | None = None,
     ingredients: list[Path] | None = None,
+    start_frame: Path | None = None,
+    end_frame: Path | None = None,
     project_url: str | None = None,
     timeout_sec: int = 240,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     if mode.strip().lower() == "image" and model is None:
         model = "Nano Banana 3"
+    norm_mode = mode.strip().lower()
+    norm_submode = normalize_submode(submode) if norm_mode == "video" and submode else None
+    if (start_frame is not None or end_frame is not None) and norm_mode == "video" and norm_submode != "Frames":
+        raise ValueError("start_frame and end_frame are only supported when submode='Frames'.")
     ch = get_channel_config(requesting_channel)
     bus = StudioBus()
     norm_aspect = normalize_aspect(aspect, mode=mode)
@@ -1029,7 +1114,10 @@ def generate_in_flow(
             )
             active_model = verified.get("model") or ("Omni 1.2 Flash" if mode == "video" else "Nano Banana 3")
 
-            if ingredients:
+            if norm_mode == "video" and norm_submode == "Frames" and (start_frame is not None or end_frame is not None):
+                bus.emit(AGENT_ID, SHARED_CHANNEL_ID, ROLE, STATION, "working", "Attaching start/end frame(s)...", progress=0.25)
+                _upload_frames(pg, start_frame, end_frame)
+            elif ingredients:
                 bus.emit(AGENT_ID, SHARED_CHANNEL_ID, ROLE, STATION, "working", f"Uploading {len(ingredients)} ingredient(s)...", progress=0.25)
                 _upload_ingredients(pg, ingredients)
 
@@ -1186,6 +1274,247 @@ def generate_in_flow(
         return {"ok": False, "error": str(exc)}
 
 
+def _read_image_dimensions_and_sharpness(path: Path) -> tuple[int, int, float]:
+    """Return (width, height, sharpness_metric) using Pillow if available, else header fallback."""
+    try:
+        from PIL import Image, ImageFilter, ImageStat  # type: ignore
+
+        with Image.open(path) as img:
+            w, h = img.size
+            gray = img.convert("L")
+            max_dim = max(w, h)
+            if max_dim > 512:
+                scale = 512.0 / max_dim
+                gray = gray.resize((max(1, int(w * scale)), max(1, int(h * scale))))
+            edges = gray.filter(ImageFilter.FIND_EDGES)
+            sharpness = float(ImageStat.Stat(edges).stddev[0])
+            return int(w), int(h), sharpness
+    except Exception:
+        pass
+
+    data = path.read_bytes()
+    size_proxy = float(len(data))
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        w, h = struct.unpack(">II", data[16:24])
+        return int(w), int(h), size_proxy
+    if data[:2] == b"\xff\xd8":
+        idx = 2
+        while idx + 9 < len(data):
+            if data[idx] != 0xFF:
+                idx += 1
+                continue
+            marker = data[idx + 1]
+            if marker in (0xC0, 0xC1, 0xC2):
+                h, w = struct.unpack(">HH", data[idx + 5 : idx + 9])
+                return int(w), int(h), size_proxy
+            if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+                idx += 2
+            else:
+                seg_len = struct.unpack(">H", data[idx + 2 : idx + 4])[0]
+                idx += 2 + seg_len
+    return 0, 0, size_proxy
+
+
+def _pick_best_frame(
+    candidates: list[Path],
+    expected_aspect: str,
+    pick: int | str | Path | None = None,
+) -> tuple[Path, list[dict[str, Any]]]:
+    """Pick the best frame candidate via caller override or resolution/sharpness/aspect scoring."""
+    if not candidates:
+        raise ValueError("No frame candidates provided to _pick_best_frame.")
+
+    if pick is not None:
+        if isinstance(pick, int) or (isinstance(pick, str) and pick.strip().isdigit()):
+            idx = int(pick)
+            if 1 <= idx <= len(candidates):
+                chosen = candidates[idx - 1]
+                return chosen, [{"path": str(chosen), "selected": True, "reason": f"caller_pick_index_{idx}"}]
+            raise ValueError(f"Frame pick index {idx} out of range (1..{len(candidates)}).")
+        pick_path = Path(pick)
+        for cand in candidates:
+            if cand == pick_path or cand.name == pick_path.name:
+                return cand, [{"path": str(cand), "selected": True, "reason": "caller_pick_path"}]
+        if pick_path.exists():
+            return pick_path, [{"path": str(pick_path), "selected": True, "reason": "caller_pick_path"}]
+        raise FileNotFoundError(f"Caller-supplied frame pick not found: {pick}")
+
+    target_ratio = 9.0 / 16.0 if expected_aspect == "9:16" else (16.0 / 9.0 if expected_aspect == "16:9" else 1.0)
+    raw_metrics: list[dict[str, Any]] = []
+    for cand in candidates:
+        w, h, sharp = _read_image_dimensions_and_sharpness(cand)
+        pixels = w * h
+        aspect_score = 0.0
+        if w > 0 and h > 0:
+            ratio = w / h
+            err = abs(ratio - target_ratio) / target_ratio
+            aspect_score = max(0.0, 1.0 - err)
+        raw_metrics.append(
+            {
+                "path": str(cand),
+                "width": w,
+                "height": h,
+                "pixels": pixels,
+                "sharpness": round(sharp, 3),
+                "aspect_score": round(aspect_score, 4),
+                "size_bytes": cand.stat().st_size if cand.exists() else 0,
+            }
+        )
+
+    max_pixels = max((m["pixels"] for m in raw_metrics), default=1) or 1
+    max_sharp = max((m["sharpness"] for m in raw_metrics), default=1.0) or 1.0
+
+    best_idx = 0
+    best_score = -1.0
+    for idx, m in enumerate(raw_metrics):
+        res_norm = m["pixels"] / max_pixels
+        sharp_norm = m["sharpness"] / max_sharp
+        total = 0.45 * m["aspect_score"] + 0.30 * res_norm + 0.25 * sharp_norm
+        m["score"] = round(total, 4)
+        if total > best_score:
+            best_score = total
+            best_idx = idx
+
+    raw_metrics[best_idx]["selected"] = True
+    return candidates[best_idx], raw_metrics
+
+
+def generate_video_frame_first(
+    prompt: str,
+    out_path: Path,
+    *,
+    requesting_channel: str | None = None,
+    aspect: str = "9:16",
+    duration_sec: int | None = None,
+    count: str | int = "x1",
+    resolution: str | None = "720p",
+    model: str | None = None,
+    ingredients: list[Path] | None = None,
+    start_frame_prompt: str | None = None,
+    end_frame_prompt: str | None = None,
+    start_frame_pick: int | str | Path | None = None,
+    end_frame_pick: int | str | Path | None = None,
+    frame_model: str = "Nano Banana 3",
+    frame_count: str | int = "x4",
+    thinking_level: str | None = None,
+    project_url: str | None = None,
+    timeout_sec: int = 240,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """
+    Frame-first video workflow:
+      1. Generate x4 Nano Banana 3 start-frame variants (and optional x4 end-frame variants).
+      2. Pick the best frame (via resolution/sharpness/aspect scoring or caller-supplied pick).
+      3. Animate the selected frame(s) in video `submode='Frames'`.
+    """
+    norm_aspect = normalize_aspect(aspect, mode="video")
+    frames_dir = out_path.parent / f"{out_path.stem}_frames"
+    start_frame_out = frames_dir / "start_frame.png"
+    end_frame_out = frames_dir / "end_frame.png"
+
+    sf_res = generate_in_flow(
+        mode="image",
+        prompt=start_frame_prompt or prompt,
+        out_path=start_frame_out,
+        requesting_channel=requesting_channel,
+        aspect=norm_aspect,
+        count=frame_count,
+        model=frame_model,
+        thinking_level=thinking_level,
+        ingredients=ingredients,
+        project_url=project_url,
+        timeout_sec=timeout_sec,
+        dry_run=dry_run,
+    )
+    if not sf_res.get("ok"):
+        return sf_res
+
+    active_project_url = sf_res.get("project_url") or project_url
+
+    ef_res: dict[str, Any] | None = None
+    if end_frame_prompt:
+        ef_res = generate_in_flow(
+            mode="image",
+            prompt=end_frame_prompt,
+            out_path=end_frame_out,
+            requesting_channel=requesting_channel,
+            aspect=norm_aspect,
+            count=frame_count,
+            model=frame_model,
+            thinking_level=thinking_level,
+            ingredients=ingredients,
+            project_url=active_project_url,
+            timeout_sec=timeout_sec,
+            dry_run=dry_run,
+        )
+        if not ef_res.get("ok"):
+            return ef_res
+
+    if dry_run:
+        vid_dry = generate_in_flow(
+            mode="video",
+            prompt=prompt,
+            out_path=out_path,
+            requesting_channel=requesting_channel,
+            aspect=norm_aspect,
+            duration_sec=duration_sec,
+            count=count,
+            resolution=resolution,
+            submode="Frames",
+            model=model,
+            project_url=active_project_url,
+            timeout_sec=timeout_sec,
+            dry_run=True,
+        )
+        return {
+            **vid_dry,
+            "frame_first": True,
+            "start_frame_stage": sf_res,
+            "end_frame_stage": ef_res,
+        }
+
+    sf_candidates = [Path(p) for p in (sf_res.get("output_paths") or [sf_res["output_path"]])]
+    selected_start, sf_scores = _pick_best_frame(sf_candidates, norm_aspect, pick=start_frame_pick)
+
+    selected_end: Path | None = None
+    ef_candidates: list[Path] = []
+    ef_scores: list[dict[str, Any]] = []
+    if ef_res:
+        ef_candidates = [Path(p) for p in (ef_res.get("output_paths") or [ef_res["output_path"]])]
+        selected_end, ef_scores = _pick_best_frame(ef_candidates, norm_aspect, pick=end_frame_pick)
+
+    vid_res = generate_in_flow(
+        mode="video",
+        prompt=prompt,
+        out_path=out_path,
+        requesting_channel=requesting_channel,
+        aspect=norm_aspect,
+        duration_sec=duration_sec,
+        count=count,
+        resolution=resolution,
+        submode="Frames",
+        model=model,
+        start_frame=selected_start,
+        end_frame=selected_end,
+        project_url=active_project_url,
+        timeout_sec=timeout_sec,
+        dry_run=False,
+    )
+    if not vid_res.get("ok"):
+        return vid_res
+
+    return {
+        **vid_res,
+        "frame_first": True,
+        "selected_start_frame": str(selected_start),
+        "start_frame_candidates": [str(p) for p in sf_candidates],
+        "start_frame_scores": sf_scores,
+        "selected_end_frame": str(selected_end) if selected_end else None,
+        "end_frame_candidates": [str(p) for p in ef_candidates],
+        "end_frame_scores": ef_scores,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Shared External Google Flow Agent (Omni + Nano Banana).")
     parser.add_argument("--ticket", type=Path, default=None, help="JSON handoff ticket from Content Creator Advisor")
@@ -1200,6 +1529,8 @@ def main() -> int:
     parser.add_argument("--model", default=None, help="Optional Flow model family name (e.g. 'Omni 1.2 Flash', 'Veo 3.1 - Lite')")
     parser.add_argument("--thinking-level", default=None, help="Image thinking level: Low, Medium, High")
     parser.add_argument("--ingredient", action="append", default=[])
+    parser.add_argument("--start-frame", type=Path, default=None)
+    parser.add_argument("--end-frame", type=Path, default=None)
     parser.add_argument("--project-url", default=None)
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--result-json", type=Path, default=None)
@@ -1241,6 +1572,8 @@ def main() -> int:
                     model=t.get("model"),
                     thinking_level=t.get("thinking_level"),
                     ingredients=[Path(x) for x in t.get("ingredients", [])],
+                    start_frame=Path(t["start_frame"]) if t.get("start_frame") else None,
+                    end_frame=Path(t["end_frame"]) if t.get("end_frame") else None,
                     project_url=t.get("project_url"),
                     timeout_sec=int(t.get("timeout", 240)),
                     dry_run=bool(t.get("dry_run", args.dry_run)),
@@ -1279,6 +1612,8 @@ def main() -> int:
                 model=args.model,
                 thinking_level=args.thinking_level,
                 ingredients=[Path(x) for x in args.ingredient],
+                start_frame=args.start_frame,
+                end_frame=args.end_frame,
                 project_url=args.project_url,
                 timeout_sec=args.timeout,
                 dry_run=args.dry_run,
