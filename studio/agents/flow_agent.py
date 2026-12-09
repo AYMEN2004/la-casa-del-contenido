@@ -614,6 +614,15 @@ def _upload_ingredients(page: Any, ingredients: list[Path]) -> None:
 def _download_flow_asset(page: Any, src: str, dest: Path) -> int:
     """Download generated Flow video/image without hitting in-page CORS `TypeError: Failed to fetch`."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    if src.startswith("data:"):
+        if ";base64," not in src:
+            raise RuntimeError(f"Unsupported non-base64 data URI for Flow asset: {src[:80]}")
+        _, b64_data = src.split(";base64,", 1)
+        raw = base64.b64decode(b64_data)
+        if len(raw) < 1024:
+            raise RuntimeError(f"Flow asset data URI decoded to unexpectedly small payload ({len(raw)} bytes)")
+        dest.write_bytes(raw)
+        return len(raw)
     if src.startswith("blob:"):
         b64 = page.evaluate(
             """async (u) => {
@@ -641,6 +650,149 @@ def _download_flow_asset(page: Any, src: str, dest: Path) -> int:
         raise RuntimeError(f"Flow asset download returned unexpectedly small payload ({len(body)} bytes)")
     dest.write_bytes(body)
     return len(body)
+
+
+_FLOW_ERROR_RE = re.compile(
+    r"(policy|safety|guideline|violat|prohibit|inappropriate|unsafe|blocked|"
+    r"cannot generate|unable to generate|failed to generate|generation failed|"
+    r"something went wrong|couldn't generate|could not generate|error occurred|request failed)",
+    re.IGNORECASE,
+)
+
+
+def _collect_media_srcs(page: Any, mode: str) -> list[str]:
+    """Collect candidate media URLs/data URIs from the live Flow DOM."""
+    if mode == "video":
+        srcs = page.evaluate(
+            """() => Array.from(document.querySelectorAll('video source, video[src]'))
+                .map(el => el.currentSrc || el.src)
+                .filter(Boolean)"""
+        )
+        return list(dict.fromkeys(srcs))
+
+    srcs = page.evaluate(
+        """() => {
+            const out = [];
+            for (const el of document.querySelectorAll('img')) {
+                const src = el.currentSrc || el.src || '';
+                if (!src || src.startsWith('data:image/svg')) continue;
+                const w = el.naturalWidth || 0;
+                const matchesKnown =
+                    src.includes('googleusercontent') ||
+                    src.startsWith('blob:') ||
+                    src.startsWith('https://storage') ||
+                    src.includes('flow.google.com/asb/') ||
+                    src.includes('labs.google') ||
+                    src.includes('aisandbox') ||
+                    src.startsWith('data:image/png') ||
+                    src.startsWith('data:image/jpeg') ||
+                    src.startsWith('data:image/webp');
+                if (w >= 256 || matchesKnown) {
+                    out.push(src);
+                }
+            }
+            return out;
+        }"""
+    )
+    return list(dict.fromkeys(srcs))
+
+
+def _collect_dom_img_diagnostics(page: Any, limit: int = 12) -> str:
+    """Return a compact summary of DOM <img> src/alt/size for timeout diagnostics."""
+    try:
+        items = page.evaluate(
+            """(lim) => Array.from(document.querySelectorAll('img')).slice(0, lim).map(el => ({
+                src: (el.currentSrc || el.src || '').slice(0, 120),
+                alt: (el.alt || '').slice(0, 60),
+                w: el.naturalWidth || 0,
+                h: el.naturalHeight || 0
+            }))""",
+            limit,
+        )
+        if not items:
+            return "none"
+        return "; ".join(
+            f"[src={it.get('src')!r}, alt={it.get('alt')!r}, {it.get('w')}x{it.get('h')}]"
+            for it in items
+        )
+    except Exception as exc:
+        return f"<unavailable: {exc}>"
+
+
+def _detect_flow_page_error(page: Any) -> str | None:
+    """Check visible alerts/toasts/banners for Flow policy or generation errors."""
+    try:
+        candidates = page.evaluate(
+            """() => {
+                const sels = [
+                    '[role="alert"]',
+                    '[aria-live="assertive"]',
+                    '[aria-live="polite"]',
+                    '[class*="toast"]',
+                    '[class*="snackbar"]',
+                    '[class*="error"]',
+                    '[class*="banner"]',
+                    '[data-testid*="error"]'
+                ];
+                const seen = new Set();
+                const texts = [];
+                for (const sel of sels) {
+                    for (const el of document.querySelectorAll(sel)) {
+                        if (el.offsetParent === null) continue;
+                        const t = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+                        if (t && t.length <= 500 && !seen.has(t)) {
+                            seen.add(t);
+                            texts.push(t);
+                        }
+                    }
+                }
+                return texts;
+            }"""
+        )
+    except Exception:
+        return None
+
+    for txt in candidates or []:
+        if _FLOW_ERROR_RE.search(txt):
+            return txt
+    return None
+
+
+def _confirm_generation_started(page: Any, start_btn: Any, prompt_box: Any, before_srcs: set[str], mode: str) -> None:
+    """Wait briefly after clicking Start generation to confirm Flow accepted the job."""
+    for _ in range(16):
+        _check_flow_quota(page)
+        err = _detect_flow_page_error(page)
+        if err:
+            raise RuntimeError(f"Google Flow in-page error/policy banner: {err}")
+
+        if any(s not in before_srcs for s in _collect_media_srcs(page, mode)):
+            return
+
+        try:
+            if start_btn.is_disabled() or start_btn.get_attribute("aria-disabled") == "true":
+                return
+        except Exception:
+            return
+
+        try:
+            if not (prompt_box.inner_text() or "").strip():
+                return
+        except Exception:
+            pass
+
+        started = page.evaluate(
+            """() => {
+                if (document.querySelector('[role="progressbar"], [aria-busy="true"]')) return true;
+                const txt = (document.body ? document.body.innerText : '').toLowerCase();
+                return /\\b(generating|creating|queued|rendering)\\b/.test(txt);
+            }"""
+        )
+        if started:
+            return
+        page.wait_for_timeout(500)
+
+    raise RuntimeError("Google Flow generation did not appear to start after clicking 'Start generation'.")
 
 
 def _probe_video_media(path: Path) -> dict[str, Any] | None:
@@ -845,12 +997,7 @@ def generate_in_flow(
                 bus.emit(AGENT_ID, SHARED_CHANNEL_ID, ROLE, STATION, "working", f"Uploading {len(ingredients)} ingredient(s)...", progress=0.25)
                 _upload_ingredients(pg, ingredients)
 
-            media_sel = "video source, video[src]" if mode == "video" else "img[src*='googleusercontent'], img[src^='blob:'], img[src^='https://storage'], img[src*='flow.google.com/asb/']"
-            before_srcs = set(
-                pg.evaluate(
-                    f"() => Array.from(document.querySelectorAll({json.dumps(media_sel)})).map(el => el.src || el.currentSrc).filter(Boolean)"
-                )
-            )
+            before_srcs = set(_collect_media_srcs(pg, mode))
 
             box = pg.locator("div[role='textbox'][aria-label='What do you want to create?']").first
             box.click()
@@ -879,6 +1026,22 @@ def generate_in_flow(
                     "prompt": prompt,
                 }
 
+            start_btn = pg.locator("button[aria-label='Start generation']").first
+            if start_btn.count() == 0:
+                raise RuntimeError("Google Flow 'Start generation' button not found.")
+            btn_ready = False
+            for _ in range(20):
+                _check_flow_quota(pg)
+                err = _detect_flow_page_error(pg)
+                if err:
+                    raise RuntimeError(f"Google Flow in-page error/policy banner: {err}")
+                if start_btn.is_visible() and not start_btn.is_disabled() and start_btn.get_attribute("aria-disabled") != "true":
+                    btn_ready = True
+                    break
+                pg.wait_for_timeout(250)
+            if not btn_ready:
+                raise RuntimeError("Google Flow 'Start generation' button is disabled or not visible.")
+
             bus.emit(
                 AGENT_ID,
                 SHARED_CHANNEL_ID,
@@ -888,7 +1051,8 @@ def generate_in_flow(
                 f"Generating {active_model} ({orient_label}{dur_tag}, {norm_count}, ~{verified.get('credits_estimate')} cr)...",
                 progress=0.38,
             )
-            pg.locator("button[aria-label='Start generation']").first.click()
+            start_btn.click()
+            _confirm_generation_started(pg, start_btn, box, before_srcs, mode)
 
             deadline = time.time() + timeout_sec
             new_srcs: list[str] = []
@@ -897,13 +1061,10 @@ def generate_in_flow(
                 pg.wait_for_timeout(3500)
                 check_human_gate(pg, "google-flow")
                 _check_flow_quota(pg)
-                cur_srcs = list(
-                    dict.fromkeys(
-                        pg.evaluate(
-                            f"() => Array.from(document.querySelectorAll({json.dumps(media_sel)})).map(el => el.src || el.currentSrc).filter(Boolean)"
-                        )
-                    )
-                )
+                err = _detect_flow_page_error(pg)
+                if err:
+                    raise RuntimeError(f"Google Flow in-page error/policy banner: {err}")
+                cur_srcs = _collect_media_srcs(pg, mode)
                 diff = [s for s in cur_srcs if s not in before_srcs and not s.startswith("data:image/svg")]
                 if diff:
                     new_srcs = diff
@@ -926,7 +1087,10 @@ def generate_in_flow(
                 )
 
             if not new_srcs:
-                raise TimeoutError(f"Google Flow {active_model} did not finish within {timeout_sec}s.")
+                diag = _collect_dom_img_diagnostics(pg) if mode == "image" else "n/a"
+                raise TimeoutError(
+                    f"Google Flow {active_model} did not finish within {timeout_sec}s. Observed DOM imgs: {diag}"
+                )
 
             # Download all generated versions via CORS-free Playwright request API
             out_paths: list[str] = []
