@@ -6,7 +6,7 @@ Exposes clean MCP tools backed by your logged-in Google Flow subscription (no ex
   - flow_inspect                  : Read ALL live Flow settings (mode, orientation 9:16/16:9, duration sec, count x1-x4, resolution, model, credit cost)
   - flow_configure_settings       : Switch & verify Flow settings WITHOUT spending credits (0 credits)
   - flow_generate_video_omni      : Generate video(s) via Omni 1.2 Flash / Veo 3.1 with verified orientation, seconds, count, resolution, sub-mode
-  - flow_generate_image_nanobanana: Generate image(s) via Nano Banana 2.1 with verified orientation, count, thinking level
+  - flow_generate_image_nanobanana: Generate image(s) via Nano Banana 3 with verified orientation, count, thinking level
 
 Protocol: Standard JSON-RPC 2.0 over stdio (MCP 2024-11-05 compatible, zero external SDK deps required).
 """
@@ -50,7 +50,7 @@ TOOLS = [
                 "count": {"type": "string", "description": "Number of versions: 'x1', 'x2', 'x3', or 'x4'.", "default": "x1"},
                 "resolution": {"type": "string", "enum": ["720p", "360p"], "default": "720p"},
                 "submode": {"type": "string", "enum": ["Ingredients", "Frames"], "default": "Ingredients"},
-                "model": {"type": "string", "description": "Optional Flow model family name (e.g. 'Omni 1.2 Flash', 'Veo 3.1 - Lite', 'Nano Banana 2.1')."},
+                "model": {"type": "string", "description": "Optional Flow model family name (e.g. 'Omni 1.2 Flash', 'Veo 3.1 - Lite', 'Nano Banana 3')."},
                 "thinking_level": {"type": "string", "enum": ["Low", "Medium", "High"], "description": "Image mode thinking level."},
                 "project_url": {"type": "string"},
             },
@@ -80,7 +80,7 @@ TOOLS = [
     },
     {
         "name": "flow_generate_image_nanobanana",
-        "description": "Generate image(s) in Google Flow (Nano Banana 2.1) with verified orientation/aspect ratio, version count (x1-x4), and thinking level.",
+        "description": "Generate image(s) in Google Flow (Nano Banana 3) with verified orientation/aspect ratio, version count (x1-x4), and thinking level.",
         "inputSchema": {
             "type": "object",
             "required": ["prompt"],
@@ -90,7 +90,7 @@ TOOLS = [
                 "aspect": {"type": "string", "description": "'9:16'/'vertical', '16:9'/'horizontal', or '1:1'", "default": "9:16"},
                 "count": {"type": "string", "description": "Number of versions: 'x1', 'x2', 'x3', or 'x4'.", "default": "x1"},
                 "thinking_level": {"type": "string", "enum": ["Low", "Medium", "High"]},
-                "model": {"type": "string"},
+                "model": {"type": "string", "description": "Optional Flow model family name (default: 'Nano Banana 3').", "default": "Nano Banana 3"},
                 "ingredients": {"type": "array", "items": {"type": "string"}},
                 "output_path": {"type": "string"},
                 "project_url": {"type": "string"},
@@ -151,7 +151,7 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             aspect=args.get("aspect", "9:16"),
             count=args.get("count", "x1"),
             thinking_level=args.get("thinking_level"),
-            model=args.get("model"),
+            model=args.get("model") or "Nano Banana 3",
             ingredients=[Path(p) for p in args.get("ingredients", [])],
             project_url=args.get("project_url"),
             dry_run=bool(args.get("dry_run", False)),

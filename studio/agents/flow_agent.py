@@ -8,7 +8,7 @@ Identity:
   - station:    `flow_studio`
 
 Strict Single-Responsibility:
-  ONLY inspects settings and generates AI images (`Nano Banana 2.1`) and AI videos
+  ONLY inspects settings and generates AI images (`Nano Banana 3`) and AI videos
   (`Omni 1.2 Flash` / `Veo 3.1`) requested via a Handoff Ticket or via our local MCP server
   (`studio/mcp/flow_mcp_server.py`).
   NEVER scrapes social platforms, NEVER edits in Remotion, NEVER publishes.
@@ -21,7 +21,7 @@ Full Flow UI Settings Control (with HARD Pre-Generation Verification Gate):
   - Versions/Count:  `x1` | `x2` | `x3` | `x4` (also accepts `1`..`4`)
   - Resolution:      `720p` | `360p` (video)
   - Thinking level:  `Low` | `Medium` | `High` (image)
-  - Model family:    e.g. `Omni 1.2 Flash`, `Veo 3.1 - Lite`, `Nano Banana 2.1`
+  - Model family:    e.g. `Omni 1.2 Flash`, `Veo 3.1 - Lite`, `Nano Banana 3`
   - Reads back BOTH the Settings popover AND the closed Settings trigger badge BEFORE clicking
     `Start generation`. Refuses to spend credits if any requested setting does not match!
 
@@ -414,33 +414,67 @@ def _select_image_aspect(page: Any, aspect: str) -> bool:
     return aspect in (btn.get_attribute("aria-label") or "")
 
 
+def _normalize_model_text(text: str | None) -> str:
+    """Normalize Flow model button/option text for reliable matching."""
+    cleaned = (text or "").replace("arrow_drop_down", " ")
+    return " ".join(cleaned.split()).strip().lower()
+
+
+def _model_matches(expected: str, actual: str | None) -> bool:
+    """Check whether a Flow model label matches the requested model family."""
+    exp = _normalize_model_text(expected)
+    act = _normalize_model_text(actual)
+    if not exp or not act:
+        return False
+    if exp in act:
+        return True
+    if exp.endswith(".0") and exp[:-2] in act:
+        return True
+    return False
+
+
 def _select_model_family(page: Any, model_query: str) -> bool:
     """Select a Flow model family from `button[aria-label='Select model family']`."""
     root = page.locator(".settings-content").first
     btn = root.locator("button[aria-label='Select model family']").first
     if btn.count() == 0 or not btn.is_visible():
         return False
-    if model_query.lower() in (btn.inner_text() or "").lower():
+    if _model_matches(model_query, btn.inner_text()):
         return True
 
     btn.click()
     page.wait_for_timeout(400)
     opts = page.locator("[role='menuitem'], [role='option'], [role='menuitemradio']")
-    clicked = False
+    query_norm = _normalize_model_text(model_query)
+    best_idx = -1
+    best_rank = 99
     for i in range(opts.count()):
         o = opts.nth(i)
         try:
-            if o.is_visible() and model_query.lower() in (o.inner_text() or "").lower():
-                o.click()
-                page.wait_for_timeout(400)
-                clicked = True
+            if not o.is_visible():
+                continue
+            opt_norm = _normalize_model_text(o.inner_text())
+            if not _model_matches(model_query, opt_norm):
+                continue
+            if opt_norm == query_norm:
+                best_idx = i
+                best_rank = 0
                 break
+            if opt_norm.startswith(query_norm + " ") and best_rank > 1:
+                best_idx = i
+                best_rank = 1
+            elif best_rank > 2:
+                best_idx = i
+                best_rank = 2
         except Exception:
             continue
-    if not clicked:
+
+    if best_idx == -1:
         page.keyboard.press("Escape")
         return False
-    return model_query.lower() in (btn.inner_text() or "").lower()
+    opts.nth(best_idx).click()
+    page.wait_for_timeout(400)
+    return _model_matches(model_query, btn.inner_text())
 
 
 def _set_length_slider(page: Any, target_sec: int) -> int:
@@ -573,7 +607,7 @@ def configure_and_verify_flow_settings(
         else:
             if norm_thinking and verified_state.get("thinking_level") != norm_thinking:
                 mismatches.append(f"thinking_level expected={norm_thinking} got={verified_state.get('thinking_level')}")
-        if model and model.lower() not in (verified_state.get("model") or "").lower():
+        if model and not _model_matches(model, verified_state.get("model")):
             mismatches.append(f"model expected~={model} got={verified_state.get('model')}")
 
         if not mismatches:
@@ -955,6 +989,8 @@ def generate_in_flow(
     timeout_sec: int = 240,
     dry_run: bool = False,
 ) -> dict[str, Any]:
+    if mode.strip().lower() == "image" and model is None:
+        model = "Nano Banana 3"
     ch = get_channel_config(requesting_channel)
     bus = StudioBus()
     norm_aspect = normalize_aspect(aspect, mode=mode)
@@ -991,7 +1027,7 @@ def generate_in_flow(
                 model=model,
                 thinking_level=thinking_level if mode == "image" else None,
             )
-            active_model = verified.get("model") or ("Omni 1.2 Flash" if mode == "video" else "Nano Banana 2.1")
+            active_model = verified.get("model") or ("Omni 1.2 Flash" if mode == "video" else "Nano Banana 3")
 
             if ingredients:
                 bus.emit(AGENT_ID, SHARED_CHANNEL_ID, ROLE, STATION, "working", f"Uploading {len(ingredients)} ingredient(s)...", progress=0.25)
