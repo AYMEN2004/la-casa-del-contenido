@@ -394,6 +394,8 @@ def run_rd_audit(focus: str | None = None) -> dict[str, Any]:
                     prop = {
                         "id": pid,
                         "title": title,
+                        "plain_problem": str(raw.get("plain_problem") or raw.get("evidence") or "").strip()[:260],
+                        "plain_fix": str(raw.get("plain_fix") or raw.get("why_it_fits_owner") or "").strip()[:260],
                         "source": "meeting" if (focus and "meeting" in focus.lower()) else "rd_audit",
                         "category": str(raw.get("category") or "workflow"),
                         "impact": str(raw.get("impact") or "medium"),
@@ -459,6 +461,8 @@ def queue_custom_proposal(
         prop = {
             "id": pid,
             "title": clean_title,
+            "plain_problem": "Requested by you for Palermo to build.",
+            "plain_fix": clean_goal[:260],
             "source": source,
             "category": category,
             "impact": "high",

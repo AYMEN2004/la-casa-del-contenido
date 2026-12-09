@@ -74,6 +74,7 @@ export const App: React.FC = () => {
   const [rdCustomGoal, setRdCustomGoal] = useState("");
   const [rdBusy, setRdBusy] = useState(false);
   const [rdToast, setRdToast] = useState<string | null>(null);
+  const [rdSubTab, setRdSubTab] = useState<"pending" | "request" | "history">("pending");
   const [ecoNeed, setEcoNeed] = useState("");
   const [installedSkills, setInstalledSkills] = useState<Array<{ name: string; folder: string; description: string }>>([]);
   const [ecoResult, setEcoResult] = useState<{
@@ -546,7 +547,7 @@ export const App: React.FC = () => {
 
   const triggerRdAudit = async () => {
     setRdBusy(true);
-    setRdToast("Palermo is auditing logs & telemetry (Harness² evidence check)...");
+    setRdToast("Palermo is checking your studio for any problems...");
     applyCamera("rd");
     try {
       const res = await fetch(`${API_BASE}/api/rd/audit`, {
@@ -556,13 +557,15 @@ export const App: React.FC = () => {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        setRdToast(data.error || "R&D audit failed");
+        setRdToast(data.error || "Check failed — please try again.");
       } else {
         if (data.store) setRdStore(data.store);
+        setRdSubTab("pending");
+        const count = (data.added || []).length;
         setRdToast(
-          data.verdict === "KEEP_BASE"
-            ? "Verdict: KEEP_BASE — studio healthy, 0 changes recommended."
-            : `Verdict: PROPOSE — ${(data.added || []).length} new upgrade proposal(s) ready for approval.`
+          data.verdict === "KEEP_BASE" || count === 0
+            ? "All good! Palermo found no issues to fix right now."
+            : `Palermo found ${count} improvement${count === 1 ? "" : "s"} below.`
         );
       }
     } catch (err) {
@@ -576,7 +579,7 @@ export const App: React.FC = () => {
     const title = rdCustomTitle.trim();
     const goal = rdCustomGoal.trim();
     if (!title || !goal) {
-      setRdToast("Enter both a short title and what you want Palermo to build.");
+      setRdToast("Add a short name and describe what you want Palermo to build.");
       return;
     }
     setRdBusy(true);
@@ -589,12 +592,13 @@ export const App: React.FC = () => {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        setRdToast(data.error || "Failed to queue proposal");
+        setRdToast(data.error || "Could not send request.");
       } else {
         if (data.store) setRdStore(data.store);
         setRdCustomTitle("");
         setRdCustomGoal("");
-        setRdToast(`Queued '${title}' — click APPROVE & PROTOTYPE to build in Git sandbox.`);
+        setRdSubTab("pending");
+        setRdToast(`Added '${title}' — click BUILD FIX when you're ready.`);
       }
     } catch (err) {
       setRdToast(String(err));
@@ -618,15 +622,15 @@ export const App: React.FC = () => {
       const data = await res.json();
       if (data.store) setRdStore(data.store);
       if (!res.ok || !data.ok) {
-        setRdToast(data.error || `Action '${action}' failed`);
+        setRdToast(data.error || "Something went wrong — please try again.");
       } else if (action === "prototype") {
-        setRdToast("Sandbox prototype verified! Inspect diff below and click MERGE TO MAIN if you approve.");
+        setRdToast("Tested & ready! Click APPLY FIX to turn it on.");
       } else if (action === "merge") {
-        setRdToast(`Merged (${data.merge_commit}) to main! Refresh HQ if UI changed.`);
+        setRdToast("Fix applied cleanly to your studio!");
       } else if (action === "rollback") {
-        setRdToast(`Rolled back commit ${data.reverted} cleanly.`);
+        setRdToast("Fix undone cleanly.");
       } else {
-        setRdToast("Proposal discarded & sandbox cleaned up.");
+        setRdToast("Skipped and removed.");
       }
     } catch (err) {
       setRdToast(String(err));
@@ -638,11 +642,11 @@ export const App: React.FC = () => {
   const triggerRdEcosystem = async () => {
     const q = ecoNeed.trim();
     if (!q) {
-      setRdToast("Enter a capability for Palermo to check on skills.sh & GitHub.");
+      setRdToast("Type what kind of tool you're looking for.");
       return;
     }
     setRdBusy(true);
-    setRdToast("Palermo is checking local skills, skills.sh & GitHub...");
+    setRdToast("Palermo is searching trusted tools for you...");
     applyCamera("rd");
     try {
       const res = await fetch(`${API_BASE}/api/rd/ecosystem`, {
@@ -652,12 +656,10 @@ export const App: React.FC = () => {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        setRdToast(data.error || "Ecosystem lookup failed");
+        setRdToast(data.error || "Tool search failed.");
       } else {
         setEcoResult(data);
-        setRdToast(
-          `Checked skills.sh (${data.skills_sh_scanned ?? 0}) + GitHub (${data.github_scanned ?? 0}) -> ${data.best_pick || "KEEP_BASE"}`
-        );
+        setRdToast(data.best_pick && data.best_pick !== "KEEP_BASE" ? "Found a matching tool below!" : "No new tool needed — your current setup covers it.");
       }
     } catch (err) {
       setRdToast(String(err));
@@ -1614,254 +1616,357 @@ export const App: React.FC = () => {
               </>
             ) : null}
 
-            {activeTab === "rd" ? (
-              <>
-                <div className="control-box" style={{ borderColor: "#4d7c0f" }}>
-                  <div className="status-box-top">
-                    <span className="section-hdr" style={{ color: "#a3e635" }}>
-                      PALERMO • HARNESS² R&D LAB
-                    </span>
-                    <span className="status-dot done" />
+            {activeTab === "rd" ? (() => {
+              const allProps = (rdStore?.proposals ?? []).filter((p) => p.status !== "discarded");
+              const pendingProps = allProps.filter(
+                (p) => p.status !== "merged" && p.status !== "rolled_back"
+              );
+              const doneProps = allProps.filter(
+                (p) => p.status === "merged" || p.status === "rolled_back"
+              );
+
+              const toPlain = (raw?: string | null, fallback = "") => {
+                const txt = (raw || fallback || "")
+                  .replace(/`[^`]+`/g, "")
+                  .replace(/studio\/[\w./-]+/gi, "the studio")
+                  .replace(/\(lines?\s*\d+[-–\d,\s]*\)/gi, "")
+                  .replace(/\s+/g, " ")
+                  .trim();
+                return txt.length > 180 ? `${txt.slice(0, 177).trim()}…` : txt;
+              };
+
+              const friendlyStatus = (st: string) => {
+                if (st === "proposed") return "NEW IDEA";
+                if (st === "building") return "BUILDING…";
+                if (st === "prototype_ready") return "READY";
+                if (st === "merged") return "APPLIED";
+                if (st === "failed") return "RETRY";
+                if (st === "rolled_back") return "UNDONE";
+                return st.toUpperCase();
+              };
+
+              const friendlyDate = (iso?: string) => {
+                if (!iso) return "";
+                try {
+                  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+                } catch {
+                  return iso.slice(0, 10);
+                }
+              };
+
+              return (
+                <>
+                  {/* 1. CLEAN EXECUTIVE HEADER FOR PALERMO */}
+                  <div className="rd-hero">
+                    <div className="status-box-top">
+                      <span className="section-hdr" style={{ color: "#a3e635" }}>
+                        PALERMO • ENGINEER
+                      </span>
+                      <button
+                        type="button"
+                        className="px-btn"
+                        style={{ padding: "3px 7px", fontSize: 7.5, borderColor: "#4d7c0f", color: "#bef264" }}
+                        onClick={() => {
+                          selectAndFocus("systems-engineer");
+                          setChatOpen(true);
+                        }}
+                        title="Open direct private chat with Palermo"
+                      >
+                        💬 CHAT
+                      </button>
+                    </div>
+                    <div className="rd-subcopy">
+                      Checks your studio for bugs &amp; upgrades, explains them simply, and tests every fix safely before applying.
+                    </div>
+                    <div className="rd-check-row">
+                      <input
+                        type="text"
+                        className="px-input"
+                        value={rdFocus}
+                        onChange={(e) => setRdFocus(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !rdBusy) triggerRdAudit();
+                        }}
+                        placeholder="Optional focus (or leave blank)"
+                      />
+                      <button
+                        type="button"
+                        className="px-btn rd-primary-btn"
+                        disabled={rdBusy}
+                        onClick={triggerRdAudit}
+                      >
+                        {rdBusy ? "CHECKING…" : "CHECK STUDIO"}
+                      </button>
+                    </div>
+
+                    {rdToast ? (
+                      <div className="rd-status-pill info">{rdToast}</div>
+                    ) : rdStore?.last_verdict ? (
+                      <div className={`rd-status-pill ${rdStore.last_verdict === "KEEP_BASE" ? "ok" : "info"}`}>
+                        <strong>
+                          {rdStore.last_verdict === "KEEP_BASE"
+                            ? "✅ Studio is healthy"
+                            : "💡 Last check:"}
+                        </strong>{" "}
+                        {rdStore.last_summary ? toPlain(rdStore.last_summary) : "No issues found."}
+                      </div>
+                    ) : null}
                   </div>
-                  <div style={{ fontSize: 10.5, color: "#cbd5e1", lineHeight: 1.4 }}>
-                    Evidence-only upgrades (defaults to <strong>KEEP_BASE</strong> when healthy). Approved builds run in
-                    an isolated <strong>Git worktree</strong> — live studio is never touched until you click{" "}
-                    <strong>MERGE</strong>.
-                  </div>
-                  <input
-                    type="text"
-                    className="px-input"
-                    value={rdFocus}
-                    onChange={(e) => setRdFocus(e.target.value)}
-                    placeholder="Optional focus (blank = auto telemetry audit)"
-                  />
-                  <button
-                    type="button"
-                    className="px-btn"
-                    style={{
-                      background: "#365314",
-                      borderColor: "#84cc16",
-                      color: "#ecfccb",
-                      padding: "7px 10px",
-                    }}
-                    disabled={rdBusy}
-                    onClick={triggerRdAudit}
-                  >
-                    {rdBusy ? "PALERMO WORKING..." : "RUN R&D AUDIT (HARNESS²)"}
-                  </button>
-                  {rdStore?.last_verdict ? (
-                    <div
-                      style={{
-                        fontSize: 10,
-                        padding: "5px 7px",
-                        background: "#0b140d",
-                        border: "1px solid #365314",
-                        color: rdStore.last_verdict === "KEEP_BASE" ? "#a3e635" : "#67e8f9",
-                      }}
+
+                  {/* 2. CLEAN 3-TAB SWITCHER */}
+                  <div className="rd-subtabs">
+                    <button
+                      type="button"
+                      className={`rd-subtab ${rdSubTab === "pending" ? "active" : ""}`}
+                      onClick={() => setRdSubTab("pending")}
                     >
-                      <strong>Last Audit: {rdStore.last_verdict}</strong>
-                      {rdStore.last_summary ? ` — ${rdStore.last_summary}` : ""}
-                    </div>
-                  ) : null}
-                  {rdToast ? (
-                    <div style={{ fontSize: 10, color: "#bef264" }}>{rdToast}</div>
-                  ) : null}
-                </div>
-
-                <div className="control-box">
-                  <div className="section-hdr">QUEUE FEATURE FOR PALERMO</div>
-                  <input
-                    type="text"
-                    className="px-input"
-                    value={rdCustomTitle}
-                    onChange={(e) => setRdCustomTitle(e.target.value)}
-                    placeholder="Short title (e.g. Auto Audio Ducking)"
-                  />
-                  <textarea
-                    className="chat-textarea"
-                    style={{ minHeight: 46 }}
-                    value={rdCustomGoal}
-                    onChange={(e) => setRdCustomGoal(e.target.value)}
-                    placeholder="Describe what you want Palermo to prototype in his Git sandbox..."
-                  />
-                  <button
-                    type="button"
-                    className="px-btn cyan"
-                    disabled={rdBusy || !rdCustomTitle.trim() || !rdCustomGoal.trim()}
-                    onClick={submitCustomRdProposal}
-                  >
-                    QUEUE PROPOSAL
-                  </button>
-                </div>
-
-                <div className="section-hdr">
-                  PROPOSALS ({(rdStore?.proposals ?? []).filter((p) => p.status !== "discarded").length})
-                </div>
-
-                {(rdStore?.proposals ?? []).filter((p) => p.status !== "discarded").length === 0 ? (
-                  <div style={{ fontSize: 11, color: "#64748b" }}>
-                    No active proposals yet. Run a Harness² R&D audit or queue a feature above.
+                      PENDING ({pendingProps.length})
+                    </button>
+                    <button
+                      type="button"
+                      className={`rd-subtab ${rdSubTab === "request" ? "active" : ""}`}
+                      onClick={() => setRdSubTab("request")}
+                    >
+                      + REQUEST
+                    </button>
+                    <button
+                      type="button"
+                      className={`rd-subtab ${rdSubTab === "history" ? "active" : ""}`}
+                      onClick={() => setRdSubTab("history")}
+                    >
+                      DONE ({doneProps.length})
+                    </button>
                   </div>
-                ) : (
-                  (rdStore?.proposals ?? [])
-                    .filter((p) => p.status !== "discarded")
-                    .map((p) => (
-                      <div key={p.id} className="rd-card">
-                        <div className="status-box-top">
-                          <span style={{ fontWeight: 700, fontSize: 11, color: "#ecfccb" }}>{p.title}</span>
-                          <span className={`rd-badge ${p.status}`}>{p.status.replace("_", " ").toUpperCase()}</span>
-                        </div>
-                        <div style={{ fontSize: 9.5, color: "#94a3b8" }}>
-                          {p.category.toUpperCase()} • impact: {p.impact} • effort: {p.effort}
-                        </div>
-                        {p.evidence ? (
-                          <div style={{ fontSize: 10, color: "#cbd5e1" }}>
-                            <strong>Evidence:</strong> {p.evidence}
-                          </div>
-                        ) : null}
-                        {p.implementation_plan ? (
-                          <div style={{ fontSize: 10, color: "#94a3b8" }}>{p.implementation_plan.slice(0, 220)}</div>
-                        ) : null}
-                        {p.branch ? (
-                          <div style={{ fontSize: 9.5, color: "#67e8f9" }}>
-                            Branch: <code>{p.branch}</code> ({(p.changed_files ?? []).length} file(s))
-                          </div>
-                        ) : null}
-                        {p.diff_stat ? (
-                          <pre className="rd-diff">{p.diff_stat.slice(0, 260)}</pre>
-                        ) : null}
-                        {p.verify_report?.error ? (
-                          <div style={{ fontSize: 9.5, color: "#fda4af" }}>{p.verify_report.error}</div>
-                        ) : null}
-                        {p.verify_report?.checks && p.verify_report.checks.length > 0 ? (
-                          <div style={{ fontSize: 9.5, color: "#6ee7b7" }}>
-                            {p.verify_report.checks.map((c) => `${c.ok ? "✅" : "❌"} ${c.name}`).join(" • ")}
-                          </div>
-                        ) : null}
 
-                        <div className="btn-row" style={{ marginTop: 4 }}>
-                          {p.status === "proposed" || p.status === "failed" ? (
-                            <button
-                              type="button"
-                              className="px-btn"
-                              style={{ background: "#365314", borderColor: "#84cc16", color: "#ecfccb", fontSize: 7.5 }}
-                              disabled={rdBusy}
-                              onClick={() =>
-                                runRdProposalAction(p.id, "prototype", `Palermo is prototyping '${p.title}' in isolated Git worktree...`)
-                              }
-                            >
-                              APPROVE & PROTOTYPE
-                            </button>
-                          ) : null}
-                          {p.status === "prototype_ready" ? (
-                            <button
-                              type="button"
-                              className="px-btn cyan"
-                              style={{ fontSize: 7.5, padding: "5px 6px" }}
-                              disabled={rdBusy}
-                              onClick={() =>
-                                runRdProposalAction(p.id, "merge", `Merging verified prototype '${p.title}' to main...`)
-                              }
-                            >
-                              MERGE TO MAIN
-                            </button>
-                          ) : null}
-                          {p.status === "merged" && p.merge_commit ? (
-                            <button
-                              type="button"
-                              className="px-btn amber"
-                              style={{ fontSize: 7.5, padding: "5px 6px" }}
-                              disabled={rdBusy}
-                              onClick={() =>
-                                runRdProposalAction(p.id, "rollback", `Rolling back commit ${p.merge_commit}...`)
-                              }
-                            >
-                              ROLLBACK ({p.merge_commit})
-                            </button>
-                          ) : null}
-                          {p.status !== "merged" && p.status !== "rolled_back" ? (
-                            <button
-                              type="button"
-                              className="px-btn"
-                              style={{ borderColor: "#be123c", color: "#fda4af", fontSize: 7.5 }}
-                              disabled={rdBusy}
-                              onClick={() => runRdProposalAction(p.id, "discard", "Discarding proposal & cleaning sandbox...")}
-                            >
-                              DISCARD
-                            </button>
-                          ) : null}
+                  {/* 3A. PENDING PROPOSALS — PLAIN ENGLISH ONLY */}
+                  {rdSubTab === "pending" ? (
+                    pendingProps.length === 0 ? (
+                      <div className="rd-empty">
+                        <div style={{ fontSize: 12, color: "#e2e8f0", fontWeight: 600 }}>
+                          ✨ All caught up!
+                        </div>
+                        <div style={{ fontSize: 11, color: "#94a3b8", lineHeight: 1.45 }}>
+                          Nothing waiting for your approval. Click <strong>CHECK STUDIO</strong> above to scan for issues, or open{" "}
+                          <strong>+ REQUEST</strong> to ask Palermo for a new feature.
                         </div>
                       </div>
-                    ))
-                )}
+                    ) : (
+                      pendingProps.map((p) => {
+                        const problem = toPlain(p.plain_problem, p.evidence);
+                        const plan = toPlain(p.plain_fix, p.why_it_fits_owner || p.implementation_plan);
+                        return (
+                          <div key={p.id} className="rd-card">
+                            <div className="rd-card-head">
+                              <span className="rd-card-title">{p.title}</span>
+                              <span className={`rd-badge ${p.status}`}>{friendlyStatus(p.status)}</span>
+                            </div>
 
-                <div className="control-box" style={{ marginTop: 4 }}>
-                  <div className="section-hdr">ECOSYSTEM LOOKUP (SKILLS.SH + GITHUB)</div>
-                  <div style={{ fontSize: 10, color: "#94a3b8" }}>
-                    On-demand check ({installedSkills.length} local skills installed). Palermo checks existing skills
-                    first so your stack stays lean.
-                  </div>
-                  <input
-                    type="text"
-                    className="px-input"
-                    value={ecoNeed}
-                    onChange={(e) => setEcoNeed(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !rdBusy) triggerRdEcosystem();
-                    }}
-                    placeholder="e.g. FFmpeg audio ducking or YT analytics"
-                  />
-                  <button
-                    type="button"
-                    className="px-btn"
-                    style={{ borderColor: "#84cc16", color: "#bef264" }}
-                    disabled={rdBusy || !ecoNeed.trim()}
-                    onClick={triggerRdEcosystem}
-                  >
-                    {rdBusy ? "SEARCHING..." : "SEARCH SKILLS.SH + GITHUB"}
-                  </button>
-                  {ecoResult ? (
-                    <div style={{ fontSize: 10, color: "#cbd5e1", background: "#091017", padding: 6, border: "1px solid #1e293b" }}>
-                      <strong style={{ color: "#a3e635" }}>Pick: {ecoResult.best_pick || "KEEP_BASE"}</strong>
-                      <div style={{ marginTop: 3 }}>{ecoResult.verdict}</div>
-                    </div>
+                            {problem ? (
+                              <div className="rd-field">
+                                <span className="rd-field-lbl">PROBLEM</span>
+                                <span className="rd-field-txt">{problem}</span>
+                              </div>
+                            ) : null}
+
+                            {plan ? (
+                              <div className="rd-field">
+                                <span className="rd-field-lbl fix">FIX PLAN</span>
+                                <span className="rd-field-txt">{plan}</span>
+                              </div>
+                            ) : null}
+
+                            {p.status === "prototype_ready" ? (
+                              <div className="rd-ready-note">
+                                ✅ Tested safely in Palermo&apos;s sandbox — ready to apply.
+                              </div>
+                            ) : null}
+
+                            {p.status === "failed" ? (
+                              <div className="rd-fail-note">
+                                ⚠️ Palermo hit a snag testing this fix. Click Retry or Skip.
+                              </div>
+                            ) : null}
+
+                            <div className="rd-actions">
+                              {p.status === "proposed" || p.status === "failed" ? (
+                                <button
+                                  type="button"
+                                  className="px-btn rd-primary-btn"
+                                  disabled={rdBusy}
+                                  onClick={() =>
+                                    runRdProposalAction(p.id, "prototype", `Palermo is safely building '${p.title}'...`)
+                                  }
+                                >
+                                  {p.status === "failed" ? "RETRY FIX" : "BUILD FIX"}
+                                </button>
+                              ) : null}
+                              {p.status === "prototype_ready" ? (
+                                <button
+                                  type="button"
+                                  className="px-btn cyan"
+                                  style={{ flex: 1, padding: "6px 8px", fontSize: 8 }}
+                                  disabled={rdBusy}
+                                  onClick={() =>
+                                    runRdProposalAction(p.id, "merge", `Applying '${p.title}' to your studio...`)
+                                  }
+                                >
+                                  APPLY FIX
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="px-btn rd-skip-btn"
+                                disabled={rdBusy}
+                                onClick={() => runRdProposalAction(p.id, "discard", "Skipping...")}
+                              >
+                                SKIP
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )
                   ) : null}
-                  {(ecoResult?.recommended_skills ?? []).map((sk) => (
-                    <div key={`${sk.source}-${sk.package}`} className="feed-item" style={{ borderLeftColor: "#84cc16" }}>
-                      <div className="feed-meta">
-                        <strong style={{ color: "#bef264", wordBreak: "break-all" }}>{sk.package}</strong>
-                        <span>{sk.popularity || sk.source}</span>
+
+                  {/* 3B. REQUEST A FEATURE OR SEARCH TOOLS */}
+                  {rdSubTab === "request" ? (
+                    <>
+                      <div className="control-box">
+                        <div className="section-hdr" style={{ color: "#67e8f9" }}>
+                          ASK PALERMO TO BUILD SOMETHING
+                        </div>
+                        <input
+                          type="text"
+                          className="px-input"
+                          value={rdCustomTitle}
+                          onChange={(e) => setRdCustomTitle(e.target.value)}
+                          placeholder="Short name (e.g. Louder background music)"
+                        />
+                        <textarea
+                          className="chat-textarea"
+                          style={{ minHeight: 58 }}
+                          value={rdCustomGoal}
+                          onChange={(e) => setRdCustomGoal(e.target.value)}
+                          placeholder="Explain in simple English what you want Palermo to fix or add..."
+                        />
+                        <button
+                          type="button"
+                          className="px-btn cyan"
+                          style={{ padding: "7px 10px" }}
+                          disabled={rdBusy || !rdCustomTitle.trim() || !rdCustomGoal.trim()}
+                          onClick={submitCustomRdProposal}
+                        >
+                          SEND TO PALERMO
+                        </button>
                       </div>
-                      <div style={{ fontSize: 10, color: "#cbd5e1", marginTop: 2 }}>{sk.why_it_fits_our_project}</div>
-                      <div className="btn-row" style={{ marginTop: 5 }}>
-                        {sk.source !== "github" ? (
-                          <button
-                            type="button"
-                            className="px-btn cyan"
-                            style={{ padding: "3px 6px", fontSize: 7.5 }}
-                            disabled={rdBusy}
-                            onClick={() => triggerRdSkillInstall(sk.package)}
-                          >
-                            INSTALL SKILL
-                          </button>
+
+                      <div className="control-box">
+                        <div className="section-hdr">FIND READY-MADE TOOLS</div>
+                        <div className="rd-subcopy">
+                          Before building custom code, Palermo can check if a trusted skill already exists ({installedSkills.length} active).
+                        </div>
+                        <input
+                          type="text"
+                          className="px-input"
+                          value={ecoNeed}
+                          onChange={(e) => setEcoNeed(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !rdBusy) triggerRdEcosystem();
+                          }}
+                          placeholder="e.g. YouTube analytics or audio cleanup"
+                        />
+                        <button
+                          type="button"
+                          className="px-btn"
+                          style={{ borderColor: "#84cc16", color: "#bef264", padding: "6px 10px" }}
+                          disabled={rdBusy || !ecoNeed.trim()}
+                          onClick={triggerRdEcosystem}
+                        >
+                          {rdBusy ? "SEARCHING…" : "SEARCH TOOLS"}
+                        </button>
+                        {ecoResult ? (
+                          <div className="rd-status-pill info">
+                            <strong>{ecoResult.best_pick && ecoResult.best_pick !== "KEEP_BASE" ? `Recommended: ${ecoResult.best_pick}` : "Your current tools already cover this"}</strong>
+                            {ecoResult.verdict ? <div style={{ marginTop: 3 }}>{toPlain(ecoResult.verdict)}</div> : null}
+                          </div>
                         ) : null}
-                        {sk.url ? (
-                          <a
-                            href={sk.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="px-btn"
-                            style={{ textAlign: "center", textDecoration: "none", padding: "3px 6px", fontSize: 7.5 }}
-                          >
-                            OPEN LINK
-                          </a>
-                        ) : null}
+                        {(ecoResult?.recommended_skills ?? []).map((sk) => (
+                          <div key={`${sk.source}-${sk.package}`} className="rd-done-card">
+                            <div className="rd-card-head">
+                              <span className="rd-card-title" style={{ wordBreak: "break-word" }}>
+                                {sk.package.split("@").pop() || sk.package}
+                              </span>
+                              <span className="rd-badge">{sk.popularity || sk.source}</span>
+                            </div>
+                            <div className="rd-field-txt">{toPlain(sk.why_it_fits_our_project)}</div>
+                            <div className="rd-actions" style={{ marginTop: 4 }}>
+                              {sk.source !== "github" ? (
+                                <button
+                                  type="button"
+                                  className="px-btn cyan"
+                                  style={{ flex: 1, padding: "4px 6px", fontSize: 7.5 }}
+                                  disabled={rdBusy}
+                                  onClick={() => triggerRdSkillInstall(sk.package)}
+                                >
+                                  ADD TOOL
+                                </button>
+                              ) : null}
+                              {sk.url ? (
+                                <a
+                                  href={sk.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="px-btn"
+                                  style={{ textAlign: "center", textDecoration: "none", padding: "4px 8px", fontSize: 7.5 }}
+                                >
+                                  VIEW
+                                </a>
+                              ) : null}
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    </div>
-                  ))}
-                </div>
-              </>
-            ) : null}
+                    </>
+                  ) : null}
+
+                  {/* 3C. CLEAN HISTORY OF APPLIED FIXES */}
+                  {rdSubTab === "history" ? (
+                    doneProps.length === 0 ? (
+                      <div className="rd-empty">No completed upgrades yet.</div>
+                    ) : (
+                      doneProps.map((p) => {
+                        const summary = toPlain(p.plain_fix, p.why_it_fits_owner || p.evidence);
+                        return (
+                          <div key={p.id} className="rd-done-card">
+                            <div className="rd-card-head">
+                              <span className="rd-card-title">{p.title}</span>
+                              <span className={`rd-badge ${p.status}`}>{friendlyStatus(p.status)}</span>
+                            </div>
+                            {summary ? <div className="rd-field-txt">{summary}</div> : null}
+                            <div className="rd-done-foot">
+                              <span>{friendlyDate(p.updated_at || p.created_at)}</span>
+                              {p.status === "merged" && p.merge_commit ? (
+                                <button
+                                  type="button"
+                                  className="px-btn amber"
+                                  style={{ padding: "3px 7px", fontSize: 7.5 }}
+                                  disabled={rdBusy}
+                                  onClick={() =>
+                                    runRdProposalAction(p.id, "rollback", `Undoing '${p.title}'...`)
+                                  }
+                                >
+                                  UNDO
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )
+                  ) : null}
+                </>
+              );
+            })() : null}
 
             {activeTab === "feed" ? (
               <>

@@ -195,6 +195,8 @@ export interface DirectChatState {
 export interface RdProposal {
   id: string;
   title: string;
+  plain_problem?: string;
+  plain_fix?: string;
   source: string;
   category: string;
   impact: string;

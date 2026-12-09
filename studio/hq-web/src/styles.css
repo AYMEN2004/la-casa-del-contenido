@@ -866,25 +866,204 @@ body,
   border-color: var(--cyan);
 }
 
-/* Palermo Harness² R&D Proposals Cards */
+/* Palermo Clean Plain-English R&D Panel */
+.rd-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: #0c1411;
+  border: 1px solid #365314;
+}
+
+.rd-subcopy {
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.45;
+}
+
+.rd-check-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rd-primary-btn {
+  flex: 1;
+  background: #365314 !important;
+  border-color: #84cc16 !important;
+  color: #ecfccb !important;
+  padding: 7px 10px !important;
+  font-size: 8px !important;
+}
+.rd-primary-btn:hover:not(:disabled) {
+  background: #4d7c0f !important;
+}
+
+.rd-skip-btn {
+  border-color: #475569 !important;
+  color: #94a3b8 !important;
+  padding: 6px 10px !important;
+  font-size: 8px !important;
+}
+.rd-skip-btn:hover:not(:disabled) {
+  border-color: #e11d48 !important;
+  color: #fda4af !important;
+}
+
+.rd-status-pill {
+  font-size: 10.5px;
+  line-height: 1.4;
+  padding: 7px 9px;
+  border: 1px solid #1e293b;
+  background: #080f18;
+  color: #cbd5e1;
+}
+.rd-status-pill.ok {
+  border-color: rgba(132, 204, 22, 0.45);
+  background: rgba(132, 204, 22, 0.08);
+  color: #d9f99d;
+}
+.rd-status-pill.info {
+  border-color: rgba(34, 211, 238, 0.35);
+  background: rgba(6, 182, 212, 0.08);
+  color: #cffafe;
+}
+
+.rd-subtabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.rd-subtab {
+  font-family: var(--font-pixel);
+  font-size: 7.5px;
+  padding: 7px 4px;
+  background: #0b1120;
+  border: 1px solid #1e293b;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+.rd-subtab:hover {
+  border-color: #475569;
+  color: #e2e8f0;
+}
+.rd-subtab.active {
+  background: rgba(132, 204, 22, 0.15);
+  border-color: #84cc16;
+  color: #ecfccb;
+}
+
+.rd-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 12px;
+  text-align: center;
+  background: #09101a;
+  border: 1px dashed #334155;
+  color: #94a3b8;
+  font-size: 11px;
+}
+
 .rd-card {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 8px;
+  gap: 8px;
+  padding: 10px 11px;
   background: #0c1411;
   border: 1px solid #365314;
   border-left: 3px solid #84cc16;
 }
 
+.rd-done-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  background: #0b111c;
+  border: 1px solid #1e293b;
+  border-left: 3px solid #10b981;
+}
+
+.rd-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.rd-card-title {
+  font-weight: 700;
+  font-size: 11.5px;
+  color: #f8fafc;
+  line-height: 1.35;
+}
+
+.rd-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rd-field-lbl {
+  font-family: var(--font-pixel);
+  font-size: 7px;
+  color: #fbbf24;
+  letter-spacing: 0.4px;
+}
+.rd-field-lbl.fix {
+  color: #34d399;
+}
+
+.rd-field-txt {
+  font-size: 11px;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+
+.rd-ready-note {
+  font-size: 10.5px;
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  padding: 6px 8px;
+}
+
+.rd-fail-note {
+  font-size: 10.5px;
+  color: #fda4af;
+  background: rgba(225, 29, 72, 0.12);
+  border: 1px solid rgba(225, 29, 72, 0.4);
+  padding: 6px 8px;
+}
+
+.rd-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.rd-done-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
 .rd-badge {
   font-family: var(--font-pixel);
   font-size: 7px;
-  padding: 2px 5px;
+  padding: 2px 6px;
   border: 1px solid #4d7c0f;
   color: #bef264;
   background: rgba(132, 204, 22, 0.14);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .rd-badge.prototype_ready {
   border-color: #22d3ee;
@@ -901,14 +1080,8 @@ body,
   color: #fda4af;
   background: rgba(225, 29, 72, 0.16);
 }
-
-.rd-diff {
-  font-family: var(--font-mono);
-  font-size: 9px;
+.rd-badge.rolled_back {
+  border-color: #64748b;
   color: #94a3b8;
-  background: #070b12;
-  padding: 5px;
-  border: 1px solid #1e293b;
-  overflow-x: auto;
-  white-space: pre-wrap;
+  background: rgba(100, 116, 139, 0.16);
 }

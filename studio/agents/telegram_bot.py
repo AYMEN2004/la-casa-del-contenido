@@ -1414,11 +1414,14 @@ def handle_message(
                     return
                 verdict = res.get("verdict", "KEEP_BASE")
                 added = res.get("added") or []
-                lines = [f"🛠️ Palermo Harness² Verdict: {verdict}", res.get("summary") or ""]
+                hdr = "✅ Palermo checked the studio — everything looks healthy!" if verdict == "KEEP_BASE" else f"💡 Palermo found {len(added)} improvement(s):"
+                lines = [hdr, res.get("summary") or ""]
                 for p in added:
-                    lines.append(f"\n• {p['title']} [{p['impact']}/{p['effort']}]\n  Evidence: {p.get('evidence', '')[:160]}")
+                    prob = p.get("plain_problem") or p.get("evidence") or ""
+                    fix = p.get("plain_fix") or p.get("why_it_fits_owner") or ""
+                    lines.append(f"\n• {p['title']}\n  Problem: {prob[:160]}\n  Fix: {fix[:160]}")
                 if added:
-                    lines.append("\nOpen 3D HQ → R&D tab to click APPROVE & PROTOTYPE.")
+                    lines.append("\nOpen 3D HQ → R&D tab to click BUILD FIX.")
                 tg.send_message(chat_id, "\n".join(lines), thread_id=thread_id)
             except Exception as exc:
                 tg.send_message(chat_id, f"❌ R&D error: {str(exc)[:200]}", thread_id=thread_id)

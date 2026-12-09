@@ -1153,10 +1153,17 @@ def palermo_rd_audit(
         "- Do NOT edit files or run shell commands.\n"
         "- Follow your Engineer Bible and Harness²: if there are NO genuine bugs, bottlenecks, or high-ROI owner-aligned upgrades backed by evidence, set `verdict` to `KEEP_BASE` and `proposals` to `[]`.\n"
         "- Otherwise set `verdict` to `PROPOSE` and output 1 to 3 crisp, surgical, high-ROI upgrade proposals tailored to how the owner works.\n"
+        "- OWNER-FACING FIELDS (`summary`, `title`, `plain_problem`, `plain_fix`) MUST BE WRITTEN IN SHORT, SIMPLE, EVERYDAY ENGLISH for a non-coder CEO:\n"
+        "    * `summary`: 1-2 short sentences max. Zero file paths, zero code/function names!\n"
+        "    * `title`: Short friendly title (4-8 words, e.g. 'Fix Instagram caption upload timeout').\n"
+        "    * `plain_problem`: 1-2 short plain-English sentences explaining what went wrong or what is missing (NO file paths, line numbers, CSS selectors, or function names!).\n"
+        "    * `plain_fix`: 1-2 short plain-English sentences explaining what you will fix and how it helps the studio (NO code jargon!).\n"
+        "- Put technical details strictly in internal fields (`evidence`, `target_files`, `implementation_plan`, `verification_steps`) for the sandbox builder.\n"
         "- Never touch forbidden paths (`.env`, `channels.json`, `private_chats/`, `profiles/`).\n"
         "- Return ONLY valid JSON:\n"
         '{"verdict": "KEEP_BASE" | "PROPOSE", "summary": str, '
-        '"proposals": [{"title": str, "category": "bugfix" | "workflow" | "remotion" | "ui" | "automation" | "skill", '
+        '"proposals": [{"title": str, "plain_problem": str, "plain_fix": str, '
+        '"category": "bugfix" | "workflow" | "remotion" | "ui" | "automation" | "skill", '
         '"impact": "high" | "medium" | "low", "effort": "small" | "medium" | "large", '
         '"evidence": str, "why_it_fits_owner": str, "target_files": [str], '
         '"implementation_plan": str, "verification_steps": [str]}]}'
