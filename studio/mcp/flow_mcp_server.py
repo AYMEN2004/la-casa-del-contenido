@@ -23,7 +23,7 @@ AGENTS_DIR = Path(__file__).resolve().parent.parent / "agents"
 sys.path.insert(0, str(AGENTS_DIR))
 
 from bus import get_default_channel_slug, load_studio_config  # noqa: E402
-from flow_agent import configure_flow_only, generate_in_flow, inspect_flow  # noqa: E402
+from flow_agent import configure_flow_only, generate_in_flow, generate_video_frame_first, inspect_flow  # noqa: E402
 
 TOOLS = [
     {
@@ -72,6 +72,15 @@ TOOLS = [
                 "submode": {"type": "string", "enum": ["Ingredients", "Frames"], "default": "Ingredients"},
                 "model": {"type": "string", "description": "Optional model family (default: current or 'Omni 1.2 Flash')."},
                 "ingredients": {"type": "array", "items": {"type": "string"}},
+                "frame_first": {"type": "boolean", "description": "Enforce frame-first workflow: generate x4 Nano Banana 3 start-frame variants, pick the best frame, and animate via Frames submode. Set false to bypass.", "default": True},
+                "start_frame": {"type": "string", "description": "Optional pre-existing start frame image path (used directly in Frames submode)."},
+                "end_frame": {"type": "string", "description": "Optional pre-existing end frame image path (used directly in Frames submode)."},
+                "start_frame_prompt": {"type": "string", "description": "Optional prompt for x4 Nano Banana 3 start-frame generation when frame_first=true (defaults to prompt)."},
+                "end_frame_prompt": {"type": "string", "description": "Optional prompt for x4 Nano Banana 3 end-frame generation when frame_first=true."},
+                "start_frame_pick": {"type": ["integer", "string"], "description": "Optional 1-based index (1..4) or file path to override auto-scoring for start frame."},
+                "end_frame_pick": {"type": ["integer", "string"], "description": "Optional 1-based index (1..4) or file path to override auto-scoring for end frame."},
+                "frame_count": {"type": "string", "description": "Number of frame variants to generate in frame_first mode ('x1'..'x4').", "default": "x4"},
+                "thinking_level": {"type": "string", "enum": ["Low", "Medium", "High"], "description": "Optional Nano Banana 3 thinking level for frame generation."},
                 "output_path": {"type": "string"},
                 "project_url": {"type": "string"},
                 "dry_run": {"type": "boolean", "default": False},
@@ -92,6 +101,15 @@ TOOLS = [
                 "thinking_level": {"type": "string", "enum": ["Low", "Medium", "High"]},
                 "model": {"type": "string", "description": "Optional Flow model family name (default: 'Nano Banana 3').", "default": "Nano Banana 3"},
                 "ingredients": {"type": "array", "items": {"type": "string"}},
+                "frame_first": {"type": "boolean", "description": "Enforce frame-first workflow: generate x4 Nano Banana 3 start-frame variants, pick the best frame, and animate via Frames submode. Set false to bypass.", "default": True},
+                "start_frame": {"type": "string", "description": "Optional pre-existing start frame image path (used directly in Frames submode)."},
+                "end_frame": {"type": "string", "description": "Optional pre-existing end frame image path (used directly in Frames submode)."},
+                "start_frame_prompt": {"type": "string", "description": "Optional prompt for x4 Nano Banana 3 start-frame generation when frame_first=true (defaults to prompt)."},
+                "end_frame_prompt": {"type": "string", "description": "Optional prompt for x4 Nano Banana 3 end-frame generation when frame_first=true."},
+                "start_frame_pick": {"type": ["integer", "string"], "description": "Optional 1-based index (1..4) or file path to override auto-scoring for start frame."},
+                "end_frame_pick": {"type": ["integer", "string"], "description": "Optional 1-based index (1..4) or file path to override auto-scoring for end frame."},
+                "frame_count": {"type": "string", "description": "Number of frame variants to generate in frame_first mode ('x1'..'x4').", "default": "x4"},
+                "thinking_level": {"type": "string", "enum": ["Low", "Medium", "High"], "description": "Optional Nano Banana 3 thinking level for frame generation."},
                 "output_path": {"type": "string"},
                 "project_url": {"type": "string"},
                 "dry_run": {"type": "boolean", "default": False},
@@ -126,6 +144,31 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         )
     if name == "flow_generate_video_omni":
         out = Path(args.get("output_path") or (Path(cfg["downloads_dir"]) / "shared_ai" / f"omni_{int(time.time())}.mp4"))
+        ingredients = [Path(p) for p in args.get("ingredients", [])]
+        start_frame = Path(args["start_frame"]) if args.get("start_frame") else None
+        end_frame = Path(args["end_frame"]) if args.get("end_frame") else None
+        frame_first = bool(args.get("frame_first", True)) and start_frame is None
+        if frame_first:
+            return generate_video_frame_first(
+                prompt=args["prompt"],
+                out_path=out,
+                requesting_channel=args.get("requesting_channel") or default_ch,
+                aspect=args.get("aspect", "9:16"),
+                duration_sec=args.get("duration_sec"),
+                count=args.get("count", "x1"),
+                resolution=args.get("resolution", "720p"),
+                model=args.get("model"),
+                ingredients=ingredients,
+                start_frame_prompt=args.get("start_frame_prompt"),
+                end_frame_prompt=args.get("end_frame_prompt"),
+                start_frame_pick=args.get("start_frame_pick"),
+                end_frame_pick=args.get("end_frame_pick"),
+                frame_count=args.get("frame_count", "x4"),
+                thinking_level=args.get("thinking_level"),
+                project_url=args.get("project_url"),
+                dry_run=bool(args.get("dry_run", False)),
+            )
+        submode = "Frames" if (start_frame is not None or end_frame is not None) else args.get("submode", "Ingredients")
         return generate_in_flow(
             mode="video",
             prompt=args["prompt"],
@@ -135,9 +178,11 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             duration_sec=args.get("duration_sec"),
             count=args.get("count", "x1"),
             resolution=args.get("resolution", "720p"),
-            submode=args.get("submode", "Ingredients"),
+            submode=submode,
             model=args.get("model"),
-            ingredients=[Path(p) for p in args.get("ingredients", [])],
+            ingredients=ingredients,
+            start_frame=start_frame,
+            end_frame=end_frame,
             project_url=args.get("project_url"),
             dry_run=bool(args.get("dry_run", False)),
         )
