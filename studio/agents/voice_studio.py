@@ -27,6 +27,7 @@ from typing import Any
 
 STUDIO_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = STUDIO_DIR / "downloads" / "models" / "kokoro"
+WHISPER_DIR = STUDIO_DIR / "downloads" / "models" / "whisper"
 STATE_DIR = STUDIO_DIR / "state"
 LOGS_DIR = STUDIO_DIR / "logs"
 PREFS_PATH = STATE_DIR / "voice_prefs.json"
@@ -265,9 +266,55 @@ def synthesize_ogg(
     return out_ogg
 
 
+def transcribe_audio(
+    audio_path: Path,
+    *,
+    model_size: str | None = None,
+) -> dict[str, Any]:
+    """
+    Transcribe a Telegram `.ogg`/`.mp3`/`.wav` voice note 100% locally on CPU via `faster-whisper` (`int8`).
+    Loads on demand and releases RAM immediately after returning so idle RAM stays near 0 MB.
+    """
+    from faster_whisper import WhisperModel
+
+    if not audio_path.exists() or audio_path.stat().st_size < 256:
+        raise FileNotFoundError(f"Audio file missing or empty: {audio_path}")
+
+    chosen_model = (model_size or os.environ.get("WHISPER_MODEL", "base")).strip() or "base"
+    WHISPER_DIR.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
+    model = WhisperModel(
+        chosen_model,
+        device="cpu",
+        compute_type="int8",
+        download_root=str(WHISPER_DIR),
+    )
+    try:
+        segments, info = model.transcribe(
+            str(audio_path),
+            beam_size=3,
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 400},
+        )
+        text_parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
+        transcript = re.sub(r"\s+", " ", " ".join(text_parts)).strip()
+        return {
+            "ok": bool(transcript),
+            "text": transcript,
+            "language": getattr(info, "language", "en") or "en",
+            "duration_sec": round(float(getattr(info, "duration", 0.0) or 0.0), 1),
+            "model": chosen_model,
+        }
+    finally:
+        del model
+        gc.collect()
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Local Kokoro-82M British Male Voice Studio")
+    parser = argparse.ArgumentParser(description="Local Kokoro-82M British Male Voice Studio & Whisper STT")
     parser.add_argument("--text", help="Text to speak into an .ogg voice file")
+    parser.add_argument("--transcribe", help="Path to audio file (.ogg/.wav/.mp3) to transcribe locally")
     parser.add_argument("--out", default=str(LOGS_DIR / "voice-test.ogg"), help="Output .ogg path")
     parser.add_argument("--voice", choices=list(BRITISH_MALE_VOICES.keys()), default=None)
     parser.add_argument("--speed", type=float, default=None)
@@ -276,6 +323,10 @@ def main() -> int:
 
     if args.list_voices:
         print(json.dumps({"current": load_voice_prefs(), "voices": BRITISH_MALE_VOICES}, indent=2))
+        return 0
+
+    if args.transcribe:
+        print(json.dumps(transcribe_audio(Path(args.transcribe)), indent=2, ensure_ascii=False))
         return 0
 
     txt = args.text or "Good evening, Boss. La Casa del Contenido local British voice studio is online and ready for your executive reports."

@@ -72,6 +72,8 @@ BOT_COMMANDS = [
     {"command": "rd", "description": "Ask Palermo to run a Harness² R&D audit"},
     {"command": "report", "description": "Executive Studio Summary + PDF + British voice note"},
     {"command": "voice", "description": "Switch & audition British Male Kokoro report voices"},
+    {"command": "talk", "description": "Talk to Main Agent & get a British voice reply"},
+    {"command": "reset_chat", "description": "Reset Main Agent Telegram voice chat memory"},
     {"command": "setup_topics", "description": "Create & organize all HQ Forum Group topics"},
     {"command": "myid", "description": "Show your Telegram User, Chat & Topic IDs"},
 ]
@@ -187,6 +189,16 @@ def _topic_channel_for(chat_id: int, thread_id: int | None) -> str | None:
         if isinstance(info, dict) and info.get("thread_id") == thread_id and info.get("channel_slug"):
             return str(info["channel_slug"])
     return None
+
+
+def _is_boss_voice_topic(chat_id: int, thread_id: int | None) -> bool:
+    if thread_id is None:
+        return False
+    tm = load_topics_map()
+    if tm.get("hq_chat_id") != chat_id:
+        return False
+    bv = (tm.get("topics") or {}).get("boss_voice")
+    return isinstance(bv, dict) and bv.get("thread_id") == thread_id
 
 
 def _draft_key(chat_id: int, thread_id: int | None = None) -> str:
@@ -355,6 +367,15 @@ class TelegramAPI:
     def pin_chat_message(self, chat_id: int, message_id: int) -> None:
         try:
             self.call("pinChatMessage", {"chat_id": chat_id, "message_id": message_id, "disable_notification": True}, timeout=15)
+        except Exception:
+            pass
+
+    def send_chat_action(self, chat_id: int, action: str = "typing", thread_id: int | None = None) -> None:
+        try:
+            body: dict[str, Any] = {"chat_id": chat_id, "action": action}
+            if thread_id:
+                body["message_thread_id"] = thread_id
+            self.call("sendChatAction", body, timeout=10)
         except Exception:
             pass
 
@@ -556,6 +577,7 @@ def build_user_catalog_text() -> str:
         "Simple cheat-sheet whenever you forget how anything works:\n\n"
         "🏢 1. YOUR HQ DEPARTMENT ROOMS (FORUM TOPICS)\n"
         "Each topic is strictly isolated so channels & reports never mix:\n"
+        "• 🎙️ Boss Voice Line — Hold 🎤 mic (or type!) to have a 2-way voice conversation with your Main Agent (100% local Whisper + British Kokoro voice, $0 forever)!\n"
         f"• 🎬 {first_ch} — Channel 1 room. Drop 5 links, watch rendered .mp4 previews, and tap ✅ Approve & Stage Drafts!\n"
         "• 📊 Executive Reports — Type /report anytime for studio stats + downloadable PDF + British Male Kokoro voice briefing!\n"
         "• 🛠️ R&D — Palermo — Type /rd to ask Palermo to audit your logs & suggest safe Harness² upgrades.\n"
@@ -598,6 +620,8 @@ def build_user_catalog_text() -> str:
         "• /rd [focus] — Ask Palermo to run a Harness² R&D audit\n"
         "• /report — Generate Executive Studio Summary + PDF + British voice note\n"
         "• /voice — Switch & audition British Male voices (George, Daniel, Lewis, Fable)\n"
+        "• /talk <msg> — Chat with Main Agent & get a British Male voice reply (or just hold 🎤 mic anywhere!)\n"
+        "• /reset_chat — Reset Main Agent Telegram voice chat memory\n"
         "• /myid — Show your Telegram User, Chat & Topic IDs\n\n"
         f"📺 Active Channels: {ch_names}\n"
         "🖥️ 3D HQ Dashboard on PC: http://127.0.0.1:8787"
@@ -635,7 +659,19 @@ def setup_hq_forum_topics(tg: TelegramAPI, chat_id: int) -> dict[str, Any]:
 
     # 2. Core HQ Departments
     dept_specs = [
-        ("reports", "📊 Executive Reports", 0x8EEE98, "📊 Executive Reports Department\n\nType /report anytime for a live Studio Executive Summary + downloadable PDF report (and future voice briefings)."),
+        (
+            "boss_voice",
+            "🎙️ Boss Voice Line",
+            0xFF93B2,
+            "🎙️ Direct 2-Way Voice Line with Your Main Agent (Mastermind)\n\n"
+            "Hold the 🎤 mic button and talk naturally — or just type a message here!\n"
+            "• Your voice is transcribed 100% locally via faster-whisper\n"
+            "• Answered with full studio + Obsidian context\n"
+            "• Spoken back in George's British Male Kokoro voice ($0 forever!)\n\n"
+            "You can also ask me to run /report, ask Palermo for an audit, or launch an Auto Semi video by voice!\n"
+            "Send /reset_chat anytime for a fresh conversation.",
+        ),
+        ("reports", "📊 Executive Reports", 0x8EEE98, "📊 Executive Reports Department\n\nType /report anytime for a live Studio Executive Summary + downloadable PDF + British Male Kokoro voice briefing!"),
         ("rd", "🛠️ R&D — Palermo", 0xFFD67E, "🛠️ Palermo's Harness² R&D Department\n\nType /rd (or /rd <focus>) to ask Palermo to audit real studio logs & suggest safe Git-sandboxed upgrades."),
         ("alerts", "🚨 Urgent Alerts", 0xFB6F5F, "🚨 Urgent Alerts Room\n\nCAPTCHA/2FA pauses, quota limits, and critical pipeline alerts will appear here immediately."),
         ("help", "📖 Studio Manual", 0xCB86DB, None),
@@ -860,6 +896,188 @@ def _voice_picker_card() -> tuple[str, dict[str, Any]]:
         ]
     }
     return "\n".join(lines), kb
+
+
+_VOICE_CHAT_LOCK = threading.Lock()
+
+
+def _build_live_hq_context(hq: HQClient) -> dict[str, Any]:
+    ctx: dict[str, Any] = {"hq_online": False}
+    try:
+        snap = hq.get("/api/snapshot", timeout=10)
+        sched = snap.get("scheduler") or {}
+        cfg = sched.get("config") or {}
+        videos = snap.get("videos") or []
+        ctx = {
+            "hq_online": True,
+            "studio_name": snap.get("studio_name"),
+            "pipeline_running": bool(snap.get("pipeline_running")),
+            "rendered_shorts_count": len(videos),
+            "latest_shorts": [v.get("name") for v in videos[:4]],
+            "used_clips_count": snap.get("used_clips_count", 0),
+            "scheduler_mode": cfg.get("mode", "manual_only"),
+            "next_run_label": sched.get("next_run_label"),
+            "agents": [
+                {"name": a.get("name"), "status": a.get("status"), "msg": str(a.get("message") or "")[:70]}
+                for a in (snap.get("agents") or [])
+            ],
+        }
+        try:
+            rd = hq.get("/api/rd/proposals", timeout=8).get("store") or {}
+            active_p = [
+                {"title": p.get("title"), "status": p.get("status")}
+                for p in (rd.get("proposals") or [])
+                if p.get("status") not in ("discarded", "rolled_back")
+            ]
+            ctx["palermo_active_proposals"] = active_p
+        except Exception:
+            pass
+    except Exception:
+        pass
+    return ctx
+
+
+def _execute_boss_voice_action(
+    tg: TelegramAPI,
+    hq: HQClient,
+    chat_id: int,
+    thread_id: int | None,
+    action: dict[str, Any],
+) -> None:
+    atype = str(action.get("type") or "").strip().lower()
+    if atype == "report":
+        try:
+            summary_txt, pdf_path, _ = _generate_executive_report(hq)
+            tg.send_message(chat_id, summary_txt, thread_id=thread_id)
+            if pdf_path and pdf_path.exists():
+                tg.send_document(chat_id, pdf_path, caption="📄 Executive Studio PDF Report", thread_id=thread_id)
+        except Exception as exc:
+            tg.send_message(chat_id, f"⚠️ Report action failed: {str(exc)[:180]}", thread_id=thread_id)
+    elif atype == "hq_status":
+        try:
+            snap = hq.get("/api/snapshot")
+            running = "🟢 RUNNING" if snap.get("pipeline_running") else "⚪ IDLE"
+            lines = [f"🏢 HQ Status: {running}", f"🎞️ Used clips: {snap.get('used_clips_count', 0)}"]
+            for a in snap.get("agents", []):
+                lines.append(f"• {a['name']}: [{a['status']}] {a.get('message', '')[:60]}")
+            tg.send_message(chat_id, "\n".join(lines), thread_id=thread_id)
+        except Exception as exc:
+            tg.send_message(chat_id, f"⚠️ HQ status failed: {str(exc)[:180]}", thread_id=thread_id)
+    elif atype == "rd_audit":
+        focus = action.get("focus")
+        try:
+            code, res = hq.post("/api/rd/audit", {"focus": focus or None}, timeout=140)
+            if code == 200 and res.get("ok"):
+                lines = [f"🛠️ Palermo Harness² Verdict: {res.get('verdict', 'KEEP_BASE')}", res.get("summary") or ""]
+                for p in res.get("added") or []:
+                    lines.append(f"• {p['title']} [{p['impact']}/{p['effort']}]")
+                tg.send_message(chat_id, "\n".join(lines), thread_id=thread_id)
+            else:
+                tg.send_message(chat_id, f"⚠️ R&D audit failed: {res.get('error', 'error')}", thread_id=thread_id)
+        except Exception as exc:
+            tg.send_message(chat_id, f"⚠️ R&D audit error: {str(exc)[:180]}", thread_id=thread_id)
+    elif atype == "auto_semi":
+        idea = action.get("direction") or None
+        ch_slug = get_draft(chat_id, thread_id)["channel"]
+        try:
+            snap = hq.get("/api/snapshot")
+            vids = snap.get("videos") or []
+            prev_vid = vids[0]["name"] if vids else None
+            code, res = hq.post(
+                "/api/ceo/run",
+                {
+                    "channel": ch_slug,
+                    "direction": idea,
+                    "dry_run": False,
+                    "skip_publish": True,
+                    "use_flow": False,
+                    "live": False,  # HARD SAFETY LOCK: voice action NEVER auto-publishes live!
+                    "with_meeting": True,
+                },
+            )
+            if code == 200 and res.get("ok"):
+                tg.send_message(
+                    chat_id,
+                    f"🚀 Launched AUTOMATIC Semi Production for {_channel_display(ch_slug)}{f' ({idea})' if idea else ''}! Preview + 1-tap approval buttons will arrive when done.",
+                    thread_id=thread_id,
+                )
+                threading.Thread(
+                    target=_watch_and_deliver,
+                    args=(tg, hq, chat_id, idea or "Auto Short", prev_vid),
+                    kwargs={"channel": ch_slug, "skip_publish": True, "thread_id": thread_id},
+                    daemon=True,
+                ).start()
+            else:
+                tg.send_message(chat_id, f"⚠️ Could not start Auto Semi: {res.get('error', 'busy')}", thread_id=thread_id)
+        except Exception as exc:
+            tg.send_message(chat_id, f"⚠️ Auto Semi error: {str(exc)[:180]}", thread_id=thread_id)
+
+
+def _run_boss_voice_conversation(
+    tg: TelegramAPI,
+    hq: HQClient,
+    chat_id: int,
+    thread_id: int | None,
+    *,
+    user_text: str | None = None,
+    voice_file_id: str | None = None,
+) -> None:
+    """Full 2-way local voice loop: Whisper STT (optional) -> Main Studio Agent -> Kokoro British Male Voice Note."""
+    with _VOICE_CHAT_LOCK:
+        temp_in: Path | None = None
+        try:
+            if voice_file_id:
+                tg.send_chat_action(chat_id, "typing", thread_id=thread_id)
+                temp_in = tg.download_file(voice_file_id, TG_UPLOADS_DIR, prefix="voice_in")
+                if not temp_in:
+                    tg.send_message(chat_id, "❌ Could not download your voice note from Telegram.", thread_id=thread_id)
+                    return
+                from voice_studio import transcribe_audio
+
+                stt = transcribe_audio(temp_in)
+                user_text = str(stt.get("text") or "").strip()
+                if not user_text:
+                    tg.send_message(chat_id, "🤷 I couldn't hear clear speech in that voice note — try speaking a bit closer to the mic!", thread_id=thread_id)
+                    return
+
+            if not user_text:
+                return
+
+            tg.send_chat_action(chat_id, "record_voice", thread_id=thread_id)
+            from vision_brain import boss_voice_turn
+
+            turn = boss_voice_turn(user_text, _build_live_hq_context(hq))
+            spoken = turn["spoken_reply"]
+            text_note = turn.get("text_note")
+            action = turn.get("action")
+
+            msg_parts = []
+            if voice_file_id:
+                msg_parts.append(f'🎤 You: "{user_text}"')
+            msg_parts.append(f"🎩 Main Agent:\n{spoken}")
+            if text_note:
+                msg_parts.append(f"\n📌 Note:\n{text_note}")
+            tg.send_message(chat_id, "\n".join(msg_parts), thread_id=thread_id)
+
+            tg.send_chat_action(chat_id, "record_voice", thread_id=thread_id)
+            _send_kokoro_voice_note(
+                tg,
+                chat_id,
+                spoken,
+                caption="🎙️ Main Agent (Kokoro British Voice)",
+                thread_id=thread_id,
+            )
+
+            if action:
+                _execute_boss_voice_action(tg, hq, chat_id, thread_id, action)
+        except Exception as exc:
+            tg.send_message(chat_id, f"❌ Voice chat error: {str(exc)[:240]}", thread_id=thread_id)
+        finally:
+            if temp_in and temp_in.exists():
+                try:
+                    temp_in.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
 
 def _stage_approved_drafts(tg: TelegramAPI, chat_id: int, thread_id: int | None, approval: dict[str, Any]) -> None:
@@ -1107,6 +1325,18 @@ def handle_message(
         return  # Silent drop for unauthorized users!
 
     locked_ch = _topic_channel_for(chat_id, thread_id)
+    in_boss_voice = _is_boss_voice_topic(chat_id, thread_id)
+
+    # Handle 2-Way Telegram Voice Notes (Whisper local STT -> Main Agent -> Kokoro British Male Voice Reply!)
+    voice_obj = msg.get("voice") or msg.get("audio")
+    if voice_obj and voice_obj.get("file_id"):
+        threading.Thread(
+            target=_run_boss_voice_conversation,
+            args=(tg, hq, chat_id, thread_id),
+            kwargs={"voice_file_id": voice_obj["file_id"]},
+            daemon=True,
+        ).start()
+        return
 
     # Handle direct video file sent from phone (AI hook MP4 or clip MP4)
     video_obj = msg.get("video") or (msg.get("document") if str((msg.get("document") or {}).get("mime_type", "")).startswith("video/") else None)
@@ -1242,6 +1472,32 @@ def handle_message(
             tg.send_message(chat_id, f"❌ Voice studio error: {exc}", thread_id=thread_id)
         return
 
+    if cmd == "/talk":
+        if not arg:
+            tg.send_message(
+                chat_id,
+                "🎙️ Hold the Telegram 🎤 mic button and talk to me directly, or send:\n/talk How is the studio looking today?",
+                thread_id=thread_id,
+            )
+            return
+        threading.Thread(
+            target=_run_boss_voice_conversation,
+            args=(tg, hq, chat_id, thread_id),
+            kwargs={"user_text": arg},
+            daemon=True,
+        ).start()
+        return
+
+    if cmd == "/reset_chat":
+        try:
+            from vision_brain import reset_boss_voice_session
+
+            reset_boss_voice_session()
+            tg.send_message(chat_id, "🧹 Main Agent voice chat memory cleared! Start fresh anytime by voice or text.", thread_id=thread_id)
+        except Exception as exc:
+            tg.send_message(chat_id, f"❌ Reset error: {exc}", thread_id=thread_id)
+        return
+
     if cmd == "/title":
         if not arg:
             tg.send_message(chat_id, "Usage: /title Ranking Funniest Orange Cat Moments", thread_id=thread_id)
@@ -1366,9 +1622,18 @@ def handle_message(
         tg.send_message(chat_id, f"✅ Added {added} clip link(s)!\n\n{card}", reply_markup=kb, thread_id=thread_id)
         return
 
-    # In private DM remind the user of commands; in a group topic stay quiet on casual notes unless it starts with `/`
-    if chat_obj.get("type") == "private" or text.startswith("/"):
-        tg.send_message(chat_id, "Send TikTok/IG links directly, or tap /help for the full Studio User Catalog!", thread_id=thread_id)
+    # In `🎙️ Boss Voice Line` OR private DM, any normal non-URL text talks straight to the Main Agent with a British voice reply!
+    if (in_boss_voice or chat_obj.get("type") == "private") and not text.startswith("/"):
+        threading.Thread(
+            target=_run_boss_voice_conversation,
+            args=(tg, hq, chat_id, thread_id),
+            kwargs={"user_text": text},
+            daemon=True,
+        ).start()
+        return
+
+    if text.startswith("/"):
+        tg.send_message(chat_id, "Unknown command — tap /help for the full Studio User Catalog!", thread_id=thread_id)
 
 
 def handle_callback(

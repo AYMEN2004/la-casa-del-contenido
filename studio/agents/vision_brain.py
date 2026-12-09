@@ -148,6 +148,12 @@ def _role_vault_files(agent_key: str, vault: Path | None = None) -> list[str]:
             "memory/TOOLS-ENV.md",
             prof_rel,
         ],
+        "boss_voice": [
+            "memory/ACTIVE-CONTEXT.md",
+            "studio/company-blueprint.md",
+            ch_rel,
+            prof_rel,
+        ],
     }
     if agent_key not in mapping:
         raise ValueError(f"Unknown specialist agent '{agent_key}'")
@@ -195,11 +201,12 @@ def _load_role_context_bundle(agent_key: str) -> str:
         if fp.exists():
             txt = fp.read_text(encoding="utf-8", errors="replace").strip()
             chunks.append(f"=== {rel} ===\n{txt[:4800]}")
-    priv_dir = _private_directives_path(agent_key)
-    if priv_dir.exists():
-        ptxt = priv_dir.read_text(encoding="utf-8", errors="replace").strip()
-        if ptxt:
-            chunks.append(f"=== PRIVATE OWNER DIRECTIVES (FOR {agent_key.upper()} ONLY) ===\n{ptxt[:4000]}")
+    if agent_key != "boss_voice":
+        priv_dir = _private_directives_path(agent_key)
+        if priv_dir.exists():
+            ptxt = priv_dir.read_text(encoding="utf-8", errors="replace").strip()
+            if ptxt:
+                chunks.append(f"=== PRIVATE OWNER DIRECTIVES (FOR {agent_key.upper()} ONLY) ===\n{ptxt[:4000]}")
     return "\n\n".join(chunks)
 
 
@@ -617,6 +624,7 @@ def ensure_agent_onboarded(
         "denver": "Denver (Remotion Short-Form Video Editor)",
         "helsinki": "Helsinki (Multi-Platform Publisher — YouTube Shorts, TikTok, IG & FB Reels)",
         "palermo": "Palermo (Chief Systems Engineer, Harness² R&D & On-Demand Ecosystem Researcher)",
+        "boss_voice": "Main Studio Agent (Mastermind — Boss's Two-Way Telegram Voice Partner for La Casa del Contenido)",
     }
     role_label = role_labels[agent_key]
     paths = [str(vault / rel) for rel in role_files if (vault / rel).exists()]
@@ -626,14 +634,15 @@ def ensure_agent_onboarded(
     file_bullets = "\n".join(f"- {p}" for p in paths)
 
     priv_block = ""
-    priv_path = _private_directives_path(agent_key)
-    if priv_path.exists():
-        ptxt = priv_path.read_text(encoding="utf-8", errors="replace").strip()
-        if ptxt:
-            priv_block = (
-                f"\nPRIVATE OWNER DIRECTIVES (STRICTLY FOR {agent_key.upper()} ONLY — NEVER SHARED WITH OTHER AGENTS):\n"
-                f"{ptxt[:3200]}\n"
-            )
+    if agent_key != "boss_voice":
+        priv_path = _private_directives_path(agent_key)
+        if priv_path.exists():
+            ptxt = priv_path.read_text(encoding="utf-8", errors="replace").strip()
+            if ptxt:
+                priv_block = (
+                    f"\nPRIVATE OWNER DIRECTIVES (STRICTLY FOR {agent_key.upper()} ONLY — NEVER SHARED WITH OTHER AGENTS):\n"
+                    f"{ptxt[:3200]}\n"
+                )
 
     onboarding_prompt = (
         f"ONE-TIME ONBOARDING — You are now permanently initialized as {role_label}.\n"
@@ -1164,6 +1173,106 @@ def palermo_rd_audit(
         "session_id": rec.get("conversation_id"),
         "session_turns": rec.get("turns"),
         "backend": rec.get("backend") or detect_backend(),
+    }
+
+
+BOSS_VOICE_HISTORY_PATH = STUDIO_DIR / "state" / "boss_voice_history.json"
+
+
+def reset_boss_voice_session() -> None:
+    """Clear the Telegram Main Agent voice session & rolling transcript history."""
+    sessions = _load_sessions()
+    if "boss_voice" in sessions:
+        del sessions["boss_voice"]
+        _save_sessions(sessions)
+    if BOSS_VOICE_HISTORY_PATH.exists():
+        BOSS_VOICE_HISTORY_PATH.unlink(missing_ok=True)
+
+
+def _load_boss_voice_history() -> list[dict[str, Any]]:
+    if not BOSS_VOICE_HISTORY_PATH.exists():
+        return []
+    try:
+        data = json.loads(BOSS_VOICE_HISTORY_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _append_boss_voice_history(user_msg: str, spoken_reply: str, action: dict[str, Any] | None) -> None:
+    hist = _load_boss_voice_history()
+    hist.append(
+        {
+            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "user": user_msg[:600],
+            "reply": spoken_reply[:800],
+            "action": action,
+        }
+    )
+    BOSS_VOICE_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = BOSS_VOICE_HISTORY_PATH.with_name(f"{BOSS_VOICE_HISTORY_PATH.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(hist[-24:], indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, BOSS_VOICE_HISTORY_PATH)
+
+
+def boss_voice_turn(
+    user_text: str,
+    live_hq_context: dict[str, Any] | None = None,
+    *,
+    reset: bool = False,
+    model: str = DEFAULT_VISION_MODEL,
+) -> dict[str, Any]:
+    """
+    Two-way Telegram Voice Chat turn with the Main Studio Agent (Mastermind).
+    Uses persistent Obsidian-onboarded session (`boss_voice`), live HQ telemetry, and
+    returns concise natural spoken British English (`spoken_reply`) + optional safe studio action!
+    """
+    if reset:
+        reset_boss_voice_session()
+
+    recent_hist = _load_boss_voice_history()[-6:]
+    hist_block = (
+        "\n".join(f"- Boss: {h['user']}\n  You: {h['reply']}" for h in recent_hist)
+        if recent_hist
+        else "(First message in this voice session)"
+    )
+
+    task_prompt = (
+        "TWO-WAY TELEGRAM VOICE CHAT — You are the Main Studio Agent (Mastermind) of La Casa del Contenido speaking directly with the Boss over voice notes.\n"
+        f"Live 3D HQ Telemetry:\n{json.dumps(live_hq_context or {}, ensure_ascii=False)[:2200]}\n\n"
+        f"Recent Voice Conversation:\n{hist_block}\n\n"
+        f"Boss just said (via Telegram voice/text):\n{user_text}\n\n"
+        "RULES:\n"
+        "- Be direct, honest, warm, sharp, and practical — like a trusted co-founder / Chief of Staff.\n"
+        "- Write `spoken_reply` specifically to be READ ALOUD by a British male Kokoro voice: 2 to 5 crisp, natural spoken sentences (no markdown bullets, no emojis, no raw file paths or URLs, spell out acronyms naturally if helpful).\n"
+        "- If there is a concrete checklist, command, or extra detail better read on screen, put a brief summary in `text_note`; otherwise set `text_note` to null.\n"
+        "- ONLY set `action` when the Boss explicitly asks you to trigger one of these safe studio actions right now (otherwise null):\n"
+        '    * {"type": "report"} — generate & send Executive PDF + stats report\n'
+        '    * {"type": "rd_audit", "focus": str | null} — ask Palermo to run a Harness² audit\n'
+        '    * {"type": "auto_semi", "direction": str | null} — launch Automatic Semi Production (render preview only, NEVER live publish!)\n'
+        '    * {"type": "hq_status"} — send live 7-agent status\n'
+        "- NEVER edit files, NEVER run shell commands, NEVER auto-publish live, NEVER access `studio/state/private_chats/`.\n"
+        "- Return ONLY valid JSON:\n"
+        '{"spoken_reply": str, "text_note": str | null, "action": {"type": str, "focus": str | null, "direction": str | null} | null}'
+    )
+
+    res, rec = _invoke_specialist_json("boss_voice", task_prompt, model=model, timeout_sec=95)
+    spoken = str(res.get("spoken_reply") or res.get("reply") or "").strip()
+    if not spoken:
+        spoken = "Heard you loud and clear, Boss. Standing by for your next instruction."
+    text_note = res.get("text_note")
+    text_note = text_note.strip() if isinstance(text_note, str) and text_note.strip() else None
+    action = res.get("action") if isinstance(res.get("action"), dict) and res["action"].get("type") else None
+
+    _append_boss_voice_history(user_text, spoken, action)
+    return {
+        "ok": True,
+        "spoken_reply": spoken,
+        "text_note": text_note,
+        "action": action,
+        "backend": rec.get("backend") or detect_backend(),
+        "session_id": rec.get("conversation_id"),
+        "session_turns": rec.get("turns"),
     }
 
 
