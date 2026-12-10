@@ -849,10 +849,14 @@ def vision_review_candidates(
         jpg = job_dir / f"cand_{idx:02d}.jpg"
         try:
             dur = build_timestamped_storyboard(lp, jpg, cols=3, rows=2, tile_width=220)
+            age_d = clip.get("age_days")
+            tier = clip.get("fresh_tier") or "unknown"
+            fresh_lbl = f"{tier}({int(round(age_d))}d)" if isinstance(age_d, (int, float)) else tier
             return {
                 "clip_uid": clip["clip_uid"],
                 "jpg": str(jpg),
                 "duration_sec": dur,
+                "fresh_label": fresh_lbl,
                 "caption_data": str(clip.get("title") or "")[:90].replace("\n", " "),
             }
         except Exception:
@@ -865,7 +869,7 @@ def vision_review_candidates(
         return {}
 
     lines = [
-        f'- clip_uid="{item["clip_uid"]}" | duration={item["duration_sec"]}s | storyboard="{item["jpg"]}" | caption_data={json.dumps(item["caption_data"])}'
+        f'- clip_uid="{item["clip_uid"]}" | duration={item["duration_sec"]}s | age={item["fresh_label"]} | storyboard="{item["jpg"]}" | caption_data={json.dumps(item["caption_data"])}'
         for item in prepped
     ]
 

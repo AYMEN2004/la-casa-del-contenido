@@ -450,13 +450,20 @@ def coordinate_channel_job(ticket: dict[str, Any]) -> tuple[int, dict[str, Any]]
             # Auto-pivot ONCE in Automatic Mode when a narrow topic is flooded with AI slop or low real-clip supply!
             if not manual_spec and not dry_run:
                 failed_topic = str(preset.get("topic") or "").lower()
+                recent_titles = " ".join(
+                    str(j.get("title") or "").lower() for j in (bus.get_snapshot().get("recent_jobs") or [])[:4]
+                )
                 fallback_pool = [
-                    ("Funniest", "Cat Fail", "#00E5FF", ["funny cat fail viral", "cat jumping fail funny", "clumsy cat funny"]),
                     ("Sneakiest", "Cat Heist", "#FF9F1C", ["sneaky cat stealing food", "cat heist funny", "mischievous cat caught"]),
                     ("Wildest", "Orange Cat", "#FFE600", ["orange cat behavior funny", "crazy orange cat viral", "orange cat chaos"]),
                     ("Craziest", "Cat Jump", "#A855F7", ["cat crazy jump parkour", "cat jumping high fail", "ninja cat jump"]),
+                    ("Funniest", "Cat Fail", "#00E5FF", ["funny cat fail viral", "cat jumping fail funny", "clumsy cat funny"]),
+                    ("Spiciest", "Grumpy Cat", "#F43F5E", ["angry cat slap funny", "spicy cat attitude", "grumpy cat reaction"]),
                 ]
-                pick = next((f for f in fallback_pool if f[1].lower() != failed_topic), fallback_pool[0])
+                pick = next(
+                    (f for f in fallback_pool if f[1].lower() != failed_topic and f[1].lower() not in recent_titles),
+                    next((f for f in fallback_pool if f[1].lower() != failed_topic), fallback_pool[0]),
+                )
                 kw1, new_topic, new_color, new_queries = pick
                 preset = {
                     "keyword1": kw1,

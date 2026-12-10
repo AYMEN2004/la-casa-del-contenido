@@ -43,6 +43,7 @@ import subprocess
 import sys
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -520,6 +521,96 @@ def generate_contact_sheet(video_path: Path, duration: float, out_jpg: Path) -> 
         return None
 
 
+FRESH_HOT_DAYS = 30
+FRESH_RECENT_DAYS = 90
+FRESH_YEAR_DAYS = 210
+
+
+def extract_clip_age_days(meta: dict[str, Any] | None) -> tuple[float | None, str | None, str]:
+    """Return `(age_days, upload_date_YYYYMMDD, fresh_tier)` from yt-dlp metadata."""
+    if not isinstance(meta, dict):
+        return None, None, "unknown"
+    now_dt = datetime.now(timezone.utc)
+    ts = meta.get("timestamp") or meta.get("release_timestamp")
+    up_str = str(meta.get("upload_date") or "").strip()
+    dt: datetime | None = None
+    if isinstance(ts, (int, float)) and ts > 1_000_000_000:
+        try:
+            dt = datetime.fromtimestamp(float(ts), tz=timezone.utc)
+            if not up_str:
+                up_str = dt.strftime("%Y%m%d")
+        except Exception:
+            dt = None
+    if dt is None and re.fullmatch(r"\d{8}", up_str):
+        try:
+            dt = datetime.strptime(up_str, "%Y%m%d").replace(tzinfo=timezone.utc)
+        except Exception:
+            dt = None
+    if dt is None:
+        return None, (up_str or None), "unknown"
+    age = max(0.25, (now_dt - dt).total_seconds() / 86400.0)
+    if age <= FRESH_HOT_DAYS:
+        tier = "hot_new"
+    elif age <= FRESH_RECENT_DAYS:
+        tier = "recent"
+    elif age <= FRESH_YEAR_DAYS:
+        tier = "this_year"
+    else:
+        tier = "classic"
+    return round(age, 1), (up_str or dt.strftime("%Y%m%d")), tier
+
+
+def _looks_fresh_card_text(card_text: str) -> bool:
+    """Detect relative recent timestamps on TikTok search cards (e.g. '3d ago', '2w ago', current year)."""
+    t = (card_text or "").lower()
+    if re.search(r"\b\d+\s*(m|h|d|w)\s*ago\b", t):
+        return True
+    cur_yr = str(datetime.now().year)
+    if f"{cur_yr}-" in t or f"#{cur_yr}" in t or f" {cur_yr}" in t:
+        return True
+    return False
+
+
+def _order_fresh_first(clips: list[dict[str, Any]], needed: int) -> list[dict[str, Any]]:
+    """
+    Prioritize fresh viral clips (<= 210 days old) while still allowing at most 1-2
+    genuinely huge timeless classics per Short (falls back to more classics only if needed).
+    """
+    fresh = [c for c in clips if c.get("fresh_tier") != "classic"]
+    classics = [c for c in clips if c.get("fresh_tier") == "classic"]
+    max_classics_in_primary = max(1, needed // 3)  # For 5 clips: at least 4 fresh (or 3-4) + at most 1 classic in top 5!
+    primary_fresh = fresh[: max(0, needed - max_classics_in_primary)]
+    used_ids = {c.get("clip_uid") or c.get("url") for c in primary_fresh}
+    rem_fresh = [c for c in fresh if (c.get("clip_uid") or c.get("url")) not in used_ids]
+
+    # Top `needed`: fresh priority + up to `max_classics_in_primary` best timeless classics
+    ordered: list[dict[str, Any]] = list(primary_fresh)
+    c_idx = 0
+    f_idx = 0
+    while len(ordered) < needed and (f_idx < len(rem_fresh) or c_idx < len(classics)):
+        # Fill remaining primary slots with fresh first, allowing a classic only if its score truly beats fresh!
+        if f_idx < len(rem_fresh) and (
+            c_idx >= max_classics_in_primary
+            or c_idx >= len(classics)
+            or rem_fresh[f_idx].get("viral_score", 0) >= classics[c_idx].get("viral_score", 0) - 8.0
+        ):
+            ordered.append(rem_fresh[f_idx])
+            f_idx += 1
+        elif c_idx < len(classics) and c_idx < max_classics_in_primary:
+            ordered.append(classics[c_idx])
+            c_idx += 1
+        elif f_idx < len(rem_fresh):
+            ordered.append(rem_fresh[f_idx])
+            f_idx += 1
+        else:
+            break
+
+    # Append leftover runner-ups (fresh before classics!)
+    ordered.extend(rem_fresh[f_idx:])
+    ordered.extend(classics[c_idx:])
+    return ordered
+
+
 def compute_viral_score(
     views: int,
     likes: int,
@@ -530,6 +621,7 @@ def compute_viral_score(
     has_audio: bool = True,
     topic_bonus: float = 0.0,
     vidiq_boost: float = 0.0,
+    age_days: float | None = None,
 ) -> float:
     v = max(0, int(views or 0))
     lk = max(0, int(likes or 0))
@@ -537,29 +629,81 @@ def compute_viral_score(
     rp = max(0, int(reposts or 0))
 
     eff_views = v if v > 0 else lk * 11
-    reach_pts = math.log10(eff_views + 10) * 20.0 + math.log10(lk + 10) * 16.0
+    reach_pts = math.log10(eff_views + 10) * 18.0 + math.log10(lk + 10) * 14.0
     like_rate = (lk / max(eff_views, 1)) if eff_views > 0 else 0.0
     comment_rate = (cm / max(lk, 1)) if lk > 0 else 0.0
     share_rate = (rp / max(lk, 1)) if lk > 0 else 0.0
 
     eng_pts = min(38.0, like_rate * 260.0) + min(22.0, comment_rate * 140.0) + min(18.0, share_rate * 90.0)
     fmt_pts = (14.0 if is_vertical else 0.0) + (8.0 if has_audio else -20.0)
-    return round(reach_pts + eng_pts + fmt_pts + topic_bonus + vidiq_boost, 2)
+
+    # Freshness + Viral Velocity (views/day): brand-new trending clips beat stale 2022 compilations,
+    # while genuinely massive timeless classics can still qualify!
+    fresh_pts = 0.0
+    velocity_pts = 0.0
+    if age_days is not None and age_days > 0:
+        vpd = eff_views / max(age_days, 1.0)
+        velocity_pts = min(44.0, math.log10(vpd + 1.0) * 8.5)
+        if age_days <= FRESH_HOT_DAYS:
+            fresh_pts = 52.0
+        elif age_days <= FRESH_RECENT_DAYS:
+            fresh_pts = 34.0
+        elif age_days <= FRESH_YEAR_DAYS:
+            fresh_pts = 14.0
+        else:
+            fresh_pts = -18.0
+
+    return round(reach_pts + eng_pts + fmt_pts + fresh_pts + velocity_pts + topic_bonus + vidiq_boost, 2)
 
 
 # =========================================================================
 # TRUE PARALLEL DUAL-PLATFORM BROWSER SCAN (TikTok + Instagram at once!)
 # =========================================================================
-async def _scan_tiktok_tab(ctx: Any, queries: list[str], limit: int = 18) -> list[dict[str, Any]]:
+async def _try_apply_tiktok_recent_filter(page: Any) -> bool:
+    """Best-effort click on TikTok's Date Posted filter ('This month' / 'Last 3 months') when shown."""
+    try:
+        filter_btn = page.locator("button:has-text('Filter'), [data-e2e='search-filter-button']").first
+        if await filter_btn.count() == 0:
+            return False
+        await filter_btn.click(timeout=1800)
+        await page.wait_for_timeout(500)
+        for label in ("Last 3 months", "This month", "Past 3 months", "This week"):
+            opt = page.locator(f"text={label}").first
+            if await opt.count() > 0:
+                await opt.click(timeout=1500)
+                await page.wait_for_timeout(400)
+                apply_btn = page.locator("button:has-text('Apply')").first
+                if await apply_btn.count() > 0:
+                    await apply_btn.click(timeout=1500)
+                await page.wait_for_timeout(1600)
+                return True
+    except Exception:
+        pass
+    return False
+
+
+async def _scan_tiktok_tab(ctx: Any, queries: list[str], limit: int = 24) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     seen: set[str] = set()
     page = next((p for p in ctx.pages if "tiktok.com" in (p.url or "")), None) or await ctx.new_page()
-    for q in queries[:2]:
+    cur_yr = datetime.now().year
+    # Build FRESH-FIRST query plan: recent/current-year queries FIRST, then classic general query!
+    base_q = queries[0] if queries else "funny cat fail"
+    second_q = queries[1] if len(queries) > 1 else base_q
+    scan_plan: list[tuple[str, bool]] = [
+        (f"{base_q} {cur_yr}" if str(cur_yr) not in base_q else base_q, True),
+        (second_q, True),
+        (base_q, False),
+    ]
+    for q, prefer_recent in scan_plan:
         try:
             search_url = f"https://www.tiktok.com/search/video?q={urllib.parse.quote(q)}"
             await page.goto(search_url, wait_until="domcontentloaded", timeout=22000)
-            await page.wait_for_timeout(2400)
-            await page.evaluate("() => window.scrollBy(0, 1500)")
+            await page.wait_for_timeout(2200)
+            filtered_recent = False
+            if prefer_recent:
+                filtered_recent = await _try_apply_tiktok_recent_filter(page)
+            await page.evaluate("() => window.scrollBy(0, 1800)")
             await page.wait_for_timeout(1000)
             cards = await page.evaluate(
                 """() => {
@@ -598,6 +742,7 @@ async def _scan_tiktok_tab(ctx: Any, queries: list[str], limit: int = 18) -> lis
                         "title": caption,
                         "uploader": uploader,
                         "views_hint": parse_compact_count(item.get("views_txt") or item.get("text", "")),
+                        "fresh_hint": bool(filtered_recent or prefer_recent or _looks_fresh_card_text(item.get("text", ""))),
                         "matched_query": q,
                     }
                 )
@@ -1068,6 +1213,10 @@ def _download_verify_and_sheet(
             "views": cand.get("views", 0),
             "likes": cand.get("likes", 0),
             "comments": cand.get("comments", 0),
+            "upload_date": cand.get("upload_date"),
+            "age_days": cand.get("age_days"),
+            "views_per_day": cand.get("views_per_day"),
+            "fresh_tier": cand.get("fresh_tier", "unknown"),
             "vidiq_boost": cand.get("vidiq_boost", 0.0),
             "vidiq_terms": cand.get("vidiq_terms", []),
             "viral_score": cand.get("viral_score", 0.0),
@@ -1107,16 +1256,20 @@ def _rank_candidates_stage1(
         c["clip_uid"] = uid
         fresh_pool.append(c)
 
-    # Interleave TikTok and Instagram evenly into top 24 probe slots so BOTH platforms compete fairly!
-    tt_pool = sorted([c for c in fresh_pool if c["platform"] == "tiktok"], key=lambda x: x.get("views_hint", 0), reverse=True)
+    # Interleave FRESH-HINT TikTok, General TikTok, and Instagram evenly into top 28 probe slots
+    # so fresh viral clips NEVER get pushed out by 2022 mega-view clips before yt-dlp probes their dates!
+    tt_fresh = sorted([c for c in fresh_pool if c["platform"] == "tiktok" and c.get("fresh_hint")], key=lambda x: x.get("views_hint", 0), reverse=True)
+    tt_other = sorted([c for c in fresh_pool if c["platform"] == "tiktok" and not c.get("fresh_hint")], key=lambda x: x.get("views_hint", 0), reverse=True)
     ig_pool = [c for c in fresh_pool if c["platform"] == "instagram"]
     to_probe: list[dict[str, Any]] = []
-    for i in range(max(len(tt_pool), len(ig_pool))):
-        if i < len(tt_pool):
-            to_probe.append(tt_pool[i])
+    for i in range(max(len(tt_fresh), len(tt_other), len(ig_pool))):
+        if i < len(tt_fresh):
+            to_probe.append(tt_fresh[i])
         if i < len(ig_pool):
             to_probe.append(ig_pool[i])
-        if len(to_probe) >= 24:
+        if i < len(tt_other) and i < 10:
+            to_probe.append(tt_other[i])
+        if len(to_probe) >= 28:
             break
 
     scored_matched: list[dict[str, Any]] = []
@@ -1157,6 +1310,8 @@ def _rank_candidates_stage1(
         w = int(meta.get("width") or 0)
         h = int(meta.get("height") or 0)
         is_vert = (h >= w) if (w and h) else True
+        age_days, upload_date, fresh_tier = extract_clip_age_days(meta)
+        views_per_day = round((views if views > 0 else likes * 11) / max(age_days or 1.0, 1.0), 1) if age_days else None
 
         vscore = compute_viral_score(
             views,
@@ -1167,6 +1322,7 @@ def _rank_candidates_stage1(
             has_audio=True,
             topic_bonus=rel_bonus,
             vidiq_boost=vidiq_boost,
+            age_days=age_days,
         )
         enriched = {
             **cand,
@@ -1175,6 +1331,10 @@ def _rank_candidates_stage1(
             "views": views,
             "likes": likes,
             "comments": comments,
+            "upload_date": upload_date,
+            "age_days": age_days,
+            "views_per_day": views_per_day,
+            "fresh_tier": fresh_tier,
             "vidiq_boost": vidiq_boost,
             "vidiq_terms": vidiq_terms,
             "viral_score": vscore,
@@ -1204,7 +1364,7 @@ def _rank_candidates_stage1(
 
     distinct_winners: list[dict[str, Any]] = []
     local_creators = set(seen_creators)
-    for c in scored_matched + scored_visual_check:
+    for c in _order_fresh_first(scored_matched, 5) + _order_fresh_first(scored_visual_check, 5):
         cr = c.get("uploader", "").strip().lower()
         if cr and cr in local_creators:
             continue
@@ -1504,7 +1664,8 @@ def run_scraper(
                 and str(c.get("uploader") or "").lower() not in approved_creators
             ]
             if len(cur_runner_ups) < shortfall + 2 and v_round < 3:
-                alt_queries = [f"{topic.lower()} jump funny", f"best {topic.lower()} moments", f"crazy {topic.lower()}"]
+                cur_yr = datetime.now().year
+                alt_queries = [f"{topic.lower()} viral {cur_yr}", f"funny {topic.lower()} {cur_yr}", f"crazy {topic.lower()} moments"]
                 more_raw = parallel_scan_platforms(ch, alt_queries, requested_sources)
                 more_ranked, _ = _rank_candidates_stage1(
                     ch, bus, more_raw, topic, vidiq, approved_creators, min_clip_sec, max_source_sec
@@ -1521,11 +1682,13 @@ def run_scraper(
                     pending.append(item)
 
         if vision_verified:
-            final_clips = approved[:needed_normal]
+            final_clips = _order_fresh_first(approved, needed_normal)[:needed_normal]
 
     ok = len(final_clips) >= needed_normal
     plats = ", ".join(sorted({c["platform"] for c in final_clips})) or "none"
     matched_cnt = sum(1 for c in final_clips if c.get("topic_matched"))
+    fresh_cnt = sum(1 for c in final_clips if c.get("fresh_tier") != "classic")
+    classic_cnt = len(final_clips) - fresh_cnt
     vis_tag = " [Vision-Verified]" if vision_verified else ""
     bus.emit(
         agent_id,
@@ -1533,7 +1696,7 @@ def run_scraper(
         "scraper",
         "edit_bay" if ok else "scout_terminal",
         "done" if ok else "warning",
-        f"Delivered {len(final_clips)}/{needed_normal} '{topic}' clips ({plats}{vis_tag})",
+        f"Delivered {len(final_clips)}/{needed_normal} '{topic}' clips ({fresh_cnt} fresh, {classic_cnt} classic • {plats}{vis_tag})",
         progress=1.0,
     )
     return {
