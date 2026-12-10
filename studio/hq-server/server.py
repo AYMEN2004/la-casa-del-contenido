@@ -566,6 +566,8 @@ async def api_videos_reveal(req: VideoActionRequest) -> JSONResponse:
             revealed = False
             note = "HQ server is running in a background terminal. Double-click open-3d-company-hq.bat to run HQ on your desktop so Explorer pops open directly."
         else:
+            import os
+
             explorer = Path(os.environ.get("WINDIR", r"C:\Windows")) / "explorer.exe"
             si = subprocess.STARTUPINFO()
             si.dwFlags |= subprocess.STARTF_USESHOWWINDOW

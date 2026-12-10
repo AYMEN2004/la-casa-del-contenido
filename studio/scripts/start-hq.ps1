@@ -9,11 +9,13 @@ $logsDir = Join-Path $studioDir "logs"
 
 # Auto-resolve Python venv across any Windows machine (env override -> repo .venv -> studio .venv -> Antigravity venv -> PATH)
 $pyCandidates = @(
-    $env:STUDIO_PYTHON,
-    (Join-Path $repoRoot ".venv\Scripts\python.exe"),
-    (Join-Path $studioDir ".venv\Scripts\python.exe"),
-    (Join-Path $env:USERPROFILE ".gemini\antigravity\scratch\studio-automation\.venv\Scripts\python.exe")
-) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    @(
+        $env:STUDIO_PYTHON,
+        (Join-Path $repoRoot ".venv\Scripts\python.exe"),
+        (Join-Path $studioDir ".venv\Scripts\python.exe"),
+        (Join-Path $env:USERPROFILE ".gemini\antigravity\scratch\studio-automation\.venv\Scripts\python.exe")
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+)
 
 if ($pyCandidates.Count -gt 0) {
     $py = $pyCandidates[0]
@@ -42,4 +44,6 @@ try {
 
 Set-Location $repoRoot
 Add-Content -Path $logFile -Value ("[{0}] Starting La Casa del Contenido HQ on http://127.0.0.1:8787 (Python: {1}) ..." -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $py)
+# Uvicorn writes normal INFO logs to stderr; PowerShell 5.1 aborts on stderr if ErrorActionPreference=Stop!
+$ErrorActionPreference = "Continue"
 & $py $serverScript *>> $logFile
