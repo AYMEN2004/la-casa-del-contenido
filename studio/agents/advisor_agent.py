@@ -447,6 +447,57 @@ def coordinate_channel_job(ticket: dict[str, Any]) -> tuple[int, dict[str, Any]]
             paused = bus.pause_company_for_quota(job_id, ch["channel_id"], run_date, title, "scraper", checkpoint, scrape_res.get("error", "Scraper quota limit"))
             return EXIT_QUOTA_PAUSED, paused
         if rc != 0 or not scrape_res.get("ok"):
+            # Auto-pivot ONCE in Automatic Mode when a narrow topic is flooded with AI slop or low real-clip supply!
+            if not manual_spec and not dry_run:
+                failed_topic = str(preset.get("topic") or "").lower()
+                fallback_pool = [
+                    ("Funniest", "Cat Fail", "#00E5FF", ["funny cat fail viral", "cat jumping fail funny", "clumsy cat funny"]),
+                    ("Sneakiest", "Cat Heist", "#FF9F1C", ["sneaky cat stealing food", "cat heist funny", "mischievous cat caught"]),
+                    ("Wildest", "Orange Cat", "#FFE600", ["orange cat behavior funny", "crazy orange cat viral", "orange cat chaos"]),
+                    ("Craziest", "Cat Jump", "#A855F7", ["cat crazy jump parkour", "cat jumping high fail", "ninja cat jump"]),
+                ]
+                pick = next((f for f in fallback_pool if f[1].lower() != failed_topic), fallback_pool[0])
+                kw1, new_topic, new_color, new_queries = pick
+                preset = {
+                    "keyword1": kw1,
+                    "topic": new_topic,
+                    "topicColor": new_color,
+                    "search_queries": new_queries,
+                    "ai_hook_prompt": "",
+                }
+                title = f"Ranking {kw1} {new_topic} Moments"
+                brief["title"] = title
+                brief["preset"] = preset
+                bus.emit(
+                    AGENT_ID,
+                    CHANNEL_ID,
+                    ROLE,
+                    STATION,
+                    "working",
+                    f"Low real-clip supply on '{failed_topic}' — pivoting Rio to '{title}'...",
+                    progress=0.32,
+                )
+                retry_ticket = write_ticket(
+                    job_id,
+                    "advisor_to_scraper_retry",
+                    {
+                        "job_id": job_id,
+                        "channel": ch["slug"],
+                        "preset": preset,
+                        "needed_normal": needed_real_clips,
+                        "sources": ch["scraping"]["sources"],
+                        "vidiq_context": vidiq_ctx,
+                        "meeting_directives": None,
+                        "dry_run": dry_run,
+                    },
+                )
+                retry_out = retry_ticket.parent / "scraper_result_retry.json"
+                rc, scrape_res = _dispatch_worker("scraper_agent.py", ["--ticket", str(retry_ticket), "--out", str(retry_out)], retry_out)
+                if rc == EXIT_QUOTA_PAUSED or scrape_res.get("paused_quota"):
+                    paused = bus.pause_company_for_quota(job_id, ch["channel_id"], run_date, title, "scraper", checkpoint, scrape_res.get("error", "Scraper quota limit"))
+                    return EXIT_QUOTA_PAUSED, paused
+
+        if rc != 0 or not scrape_res.get("ok"):
             bus.emit(AGENT_ID, CHANNEL_ID, ROLE, STATION, "error", f"{ch['slug']}-scraper could not gather {needed_real_clips} topic-matched real clips")
             return 1, {"ok": False, "stage": "scraper", "job_id": job_id, "title": title, "scraper": scrape_res}
 

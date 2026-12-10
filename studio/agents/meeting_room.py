@@ -162,9 +162,18 @@ def _inspect_real_status(bus: StudioBus, ch: dict[str, Any]) -> dict[str, Any]:
         except Exception:
             pass
 
+    rendered_count = 0
+    try:
+        out_root = Path(load_studio_config().get("output_dir", ""))
+        if out_root.exists():
+            rendered_count = sum(1 for _ in out_root.rglob("*.mp4"))
+    except Exception:
+        rendered_count = 0
+
     ok_plats = sorted({u["platform"].upper() for u in uploads if u.get("status") == "ok"})
     return {
         "used_clips": snap.get("used_clips_count", 0),
+        "rendered_count": rendered_count,
         "jobs_total": len(jobs),
         "last_job_title": last_job["title"] if last_job else None,
         "past_titles": past_titles,
@@ -287,7 +296,7 @@ def _build_real_war_room_turns(
 
     slug = ch["slug"]
     palermo_note = (
-        f"Systems healthy — tracking {real['used_clips']} clips & {real['rendered_count']} renders. "
+        f"Systems healthy — tracking {real.get('used_clips', 0)} clips & {real.get('rendered_count', real.get('jobs_total', 0))} renders. "
         "Any bottleneck from this run will be logged to R&D Lab for Harness² review."
     )
     return [
@@ -379,87 +388,104 @@ def run_meeting(
             "ts": _utc_now(),
         }
     )
-    for aid, info in seats.items():
-        msg = "Drafting episode strategy & Rio/Denver briefs..." if aid == "content-advisor" else "Walking to Strategy Meeting..."
-        bus.emit(aid, info["channel_id"], info["role"], info["seat"], "working", msg, progress=0.08)
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        strat_fut = pool.submit(_build_strategy_brief, bus, ch, real, agenda, has_custom_hook)
-        if assemble_sec > 0:
-            time.sleep(assemble_sec)
-        brief, sp = strat_fut.result()
-
-    raw_turns = _build_real_war_room_turns(ch, brief, sp, real, agenda, has_custom_hook)
-
-    recorded_turns: list[dict[str, Any]] = []
-    total = len(raw_turns)
-    for idx, item in enumerate(raw_turns):
-        sp_id = item["speaker_id"]
-        seat_info = seats[sp_id]
-        text = item["text"]
-        bubble = _short_bubble(text, 96)
-        ts = _utc_now()
-        prog = round((idx + 1) / total, 2)
-
-        turn_payload = {
-            "event_type": "meeting_turn",
-            "meeting_id": meeting_id,
-            "turn_index": idx,
-            "total_turns": total,
-            "speaker_id": sp_id,
-            "speaker_name": seat_info["name"],
-            "speaker_accent": seat_info["accent"],
-            "role": seat_info["role"],
-            "seat": seat_info["seat"],
-            "text": text,
-            "bubble_text": bubble,
-            "ts": ts,
-        }
-        recorded_turns.append(turn_payload)
-        _post_meeting_event(turn_payload)
-
+    meeting_closed = False
+    try:
         for aid, info in seats.items():
-            if aid == sp_id:
-                bus.emit(aid, info["channel_id"], info["role"], info["seat"], "working", bubble, progress=prog)
-            else:
-                bus.emit(aid, info["channel_id"], info["role"], info["seat"], "done", f"Strategy Meeting ({seat_info['name']})", progress=prog)
+            msg = "Drafting episode strategy & Rio/Denver briefs..." if aid == "content-advisor" else "Walking to Strategy Meeting..."
+            bus.emit(aid, info["channel_id"], info["role"], info["seat"], "working", msg, progress=0.08)
 
-        if pace_sec > 0:
-            time.sleep(max(pace_sec, min(3.8, pace_sec * (0.75 + len(text) / 150.0))))
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            strat_fut = pool.submit(_build_strategy_brief, bus, ch, real, agenda, has_custom_hook)
+            if assemble_sec > 0:
+                time.sleep(assemble_sec)
+            brief, sp = strat_fut.result()
 
-    minutes_path = _save_obsidian_minutes(meeting_id, ch, brief, agenda, recorded_turns)
-    summary = {
-        "ok": True,
-        "meeting_id": meeting_id,
-        "channel": ch["slug"],
-        "display_name": ch["display_name"],
-        "agenda": agenda,
-        "approved_title": brief["title"],
-        "approved_brief": brief,
-        "strategy_sourced": bool((brief.get("meeting_directives") or {}).get("strategy_sourced")),
-        "turns": recorded_turns,
-        "obsidian_minutes": str(minutes_path) if minutes_path else None,
-        "auto_produce": auto_produce,
-        "ended_at": _utc_now(),
-    }
-    _atomic_write_json(MEETINGS_STATE_DIR / f"{meeting_id}.json", summary)
-    _atomic_write_json(MEETINGS_STATE_DIR / "latest_meeting.json", summary)
+        raw_turns = _build_real_war_room_turns(ch, brief, sp, real, agenda, has_custom_hook)
 
-    _post_meeting_event(
-        {
-            "event_type": "meeting_ended",
+        recorded_turns: list[dict[str, Any]] = []
+        total = len(raw_turns)
+        for idx, item in enumerate(raw_turns):
+            sp_id = item["speaker_id"]
+            seat_info = seats[sp_id]
+            text = item["text"]
+            bubble = _short_bubble(text, 96)
+            ts = _utc_now()
+            prog = round((idx + 1) / total, 2)
+
+            turn_payload = {
+                "event_type": "meeting_turn",
+                "meeting_id": meeting_id,
+                "turn_index": idx,
+                "total_turns": total,
+                "speaker_id": sp_id,
+                "speaker_name": seat_info["name"],
+                "speaker_accent": seat_info["accent"],
+                "role": seat_info["role"],
+                "seat": seat_info["seat"],
+                "text": text,
+                "bubble_text": bubble,
+                "ts": ts,
+            }
+            recorded_turns.append(turn_payload)
+            _post_meeting_event(turn_payload)
+
+            for aid, info in seats.items():
+                if aid == sp_id:
+                    bus.emit(aid, info["channel_id"], info["role"], info["seat"], "working", bubble, progress=prog)
+                else:
+                    bus.emit(aid, info["channel_id"], info["role"], info["seat"], "done", f"Strategy Meeting ({seat_info['name']})", progress=prog)
+
+            if pace_sec > 0:
+                time.sleep(max(pace_sec, min(3.8, pace_sec * (0.75 + len(text) / 150.0))))
+
+        minutes_path = _save_obsidian_minutes(meeting_id, ch, brief, agenda, recorded_turns)
+        summary = {
+            "ok": True,
             "meeting_id": meeting_id,
+            "channel": ch["slug"],
+            "display_name": ch["display_name"],
+            "agenda": agenda,
             "approved_title": brief["title"],
+            "approved_brief": brief,
+            "strategy_sourced": bool((brief.get("meeting_directives") or {}).get("strategy_sourced")),
+            "turns": recorded_turns,
             "obsidian_minutes": str(minutes_path) if minutes_path else None,
             "auto_produce": auto_produce,
-            "ts": _utc_now(),
+            "ended_at": _utc_now(),
         }
-    )
+        _atomic_write_json(MEETINGS_STATE_DIR / f"{meeting_id}.json", summary)
+        _atomic_write_json(MEETINGS_STATE_DIR / "latest_meeting.json", summary)
 
-    for aid, info in seats.items():
-        bus.emit(aid, info["channel_id"], info["role"], info["home_station"], "idle", "Returned to workstation", progress=1.0)
+        _post_meeting_event(
+            {
+                "event_type": "meeting_ended",
+                "meeting_id": meeting_id,
+                "approved_title": brief["title"],
+                "obsidian_minutes": str(minutes_path) if minutes_path else None,
+                "auto_produce": auto_produce,
+                "ts": _utc_now(),
+            }
+        )
+        meeting_closed = True
 
-    return summary
+        for aid, info in seats.items():
+            bus.emit(aid, info["channel_id"], info["role"], info["home_station"], "idle", "Returned to workstation", progress=1.0)
+
+        return summary
+    finally:
+        if not meeting_closed:
+            _post_meeting_event(
+                {
+                    "event_type": "meeting_ended",
+                    "meeting_id": meeting_id,
+                    "approved_title": None,
+                    "obsidian_minutes": None,
+                    "auto_produce": auto_produce,
+                    "ts": _utc_now(),
+                }
+            )
+            for aid, info in seats.items():
+                bus.emit(aid, info["channel_id"], info["role"], info["home_station"], "idle", "Returned to workstation", progress=1.0)
 
 
 def main() -> int:
