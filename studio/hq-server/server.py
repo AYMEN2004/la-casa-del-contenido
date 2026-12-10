@@ -493,6 +493,29 @@ class RdCustomProposalRequest(BaseModel):
     category: str = "workflow"
 
 
+class VideoActionRequest(BaseModel):
+    rel_path: str
+
+
+def _resolve_output_video(rel_path: str, require_mp4: bool = False) -> Path:
+    clean = (rel_path or "").strip().lstrip("/\\")
+    if not clean:
+        raise HTTPException(status_code=400, detail="Missing rel_path")
+    output_root = OUTPUT_DIR.resolve()
+    target = (output_root / clean).resolve()
+    try:
+        target.relative_to(output_root)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail="Invalid video path") from exc
+    if target == output_root:
+        raise HTTPException(status_code=400, detail="Invalid video path")
+    if require_mp4 and target.suffix.lower() != ".mp4":
+        raise HTTPException(status_code=400, detail="Only .mp4 files can be deleted")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Video not found")
+    return target
+
+
 @app.get("/api/snapshot")
 async def api_snapshot() -> dict[str, Any]:
     return build_full_snapshot()
@@ -509,6 +532,30 @@ async def api_video(rel_path: str):
     if not str(target).startswith(str(OUTPUT_DIR.resolve())) or not target.exists():
         raise HTTPException(status_code=404, detail="Video not found")
     return FileResponse(str(target), media_type="video/mp4", filename=target.name)
+
+
+@app.post("/api/videos/reveal")
+async def api_videos_reveal(req: VideoActionRequest) -> JSONResponse:
+    target = _resolve_output_video(req.rel_path)
+    if sys.platform == "win32":
+        subprocess.Popen(f'explorer /select,"{target}"')
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(target)])
+    else:
+        subprocess.Popen(["xdg-open", str(target.parent)])
+    return JSONResponse({"ok": True, "rel_path": req.rel_path})
+
+
+@app.post("/api/videos/delete")
+async def api_videos_delete(req: VideoActionRequest) -> JSONResponse:
+    target = _resolve_output_video(req.rel_path, require_mp4=True)
+    try:
+        target.unlink()
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to delete video: {exc}") from exc
+    videos = list_rendered_videos()
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse({"ok": True, "videos": videos})
 
 
 @app.post("/api/event")

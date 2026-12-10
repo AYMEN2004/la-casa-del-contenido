@@ -11,6 +11,7 @@ import type {
   SchedulerMode,
   SchedulerSnapshot,
   StudioSnapshot,
+  VideoAsset,
 } from "./types";
 
 const API_BASE = "";
@@ -51,6 +52,7 @@ export const App: React.FC = () => {
   const [busyCmd, setBusyCmd] = useState(false);
   const [cmdToast, setCmdToast] = useState<string | null>(null);
   const [selectedVideoUrl, setSelectedVideoUrl] = useState<string | null>(null);
+  const [videoBusyPath, setVideoBusyPath] = useState<string | null>(null);
 
   // Daily Automation Scheduler state (switchable live between Manual / Semi Daily / Safe Drafts Daily!)
   const [schedSnap, setSchedSnap] = useState<SchedulerSnapshot | null>(null);
@@ -167,9 +169,11 @@ export const App: React.FC = () => {
         setSchedTime(data.scheduler.config.run_time || "09:00");
         setSchedMeeting(Boolean(data.scheduler.config.with_meeting));
       }
-      if (data.videos && data.videos.length > 0) {
-        setSelectedVideoUrl((prev) => prev ?? data.videos[0].url);
-      }
+      const nextVideos = data.videos || [];
+      setSelectedVideoUrl((prev) => {
+        if (prev && nextVideos.some((v) => v.url === prev)) return prev;
+        return nextVideos[0]?.url ?? null;
+      });
     };
 
     const loadInitial = async () => {
@@ -393,6 +397,56 @@ export const App: React.FC = () => {
 
   const primaryChannel = snapshot?.channels?.[0];
   const primarySlug = primaryChannel?.slug || "channel1";
+
+  const revealVideo = async (v: VideoAsset) => {
+    setVideoBusyPath(v.rel_path);
+    try {
+      const res = await fetch(`${API_BASE}/api/videos/reveal`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rel_path: v.rel_path }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        window.alert(err.detail || err.error || "Could not open file location.");
+      }
+    } catch (err) {
+      window.alert(String(err));
+    } finally {
+      setVideoBusyPath(null);
+    }
+  };
+
+  const deleteVideo = async (v: VideoAsset) => {
+    if (!window.confirm(`Delete "${v.name}"? This will permanently remove the MP4 file.`)) {
+      return;
+    }
+    setVideoBusyPath(v.rel_path);
+    try {
+      const res = await fetch(`${API_BASE}/api/videos/delete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rel_path: v.rel_path }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        window.alert(data.detail || data.error || "Could not delete video.");
+        return;
+      }
+      const nextVideos: VideoAsset[] = Array.isArray(data.videos) ? data.videos : [];
+      setSnapshot((prev) => (prev ? { ...prev, videos: nextVideos } : prev));
+      setSelectedVideoUrl((prev) => {
+        if (prev && prev !== v.url && nextVideos.some((item) => item.url === prev)) {
+          return prev;
+        }
+        return nextVideos[0]?.url ?? null;
+      });
+    } catch (err) {
+      window.alert(String(err));
+    } finally {
+      setVideoBusyPath(null);
+    }
+  };
 
   const triggerMeeting = async (opts: { auto_produce: boolean; dry_run?: boolean }) => {
     setBusyCmd(true);
@@ -2008,16 +2062,53 @@ export const App: React.FC = () => {
                   <div style={{ fontSize: 11, color: "#94a3b8" }}>No rendered MP4 files yet.</div>
                 )}
                 {(snapshot?.videos ?? []).map((v) => (
-                  <button
+                  <div
                     key={v.rel_path}
                     className={`video-item ${selectedVideoUrl === v.url ? "selected" : ""}`}
-                    onClick={() => setSelectedVideoUrl(v.url)}
                   >
-                    <div style={{ fontFamily: "var(--font-pixel)", fontSize: 9 }}>{v.name}</div>
-                    <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>
-                      {v.size_mb} MB • 1080×1920
+                    <button
+                      type="button"
+                      className="video-item-main"
+                      onClick={() => setSelectedVideoUrl(v.url)}
+                    >
+                      <div className="video-item-name" title={v.name}>
+                        {v.name}
+                      </div>
+                      <div className="video-item-meta">{v.size_mb} MB • 1080×1920</div>
+                    </button>
+                    <div className="video-item-actions">
+                      <button
+                        type="button"
+                        className="video-icon-btn"
+                        title="Open file location"
+                        aria-label={`Open file location for ${v.name}`}
+                        disabled={videoBusyPath === v.rel_path}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          revealVideo(v);
+                        }}
+                      >
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M1.5 3.5h4.5l1.5 1.5h7v7.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        className="video-icon-btn danger"
+                        title="Delete video"
+                        aria-label={`Delete ${v.name}`}
+                        disabled={videoBusyPath === v.rel_path}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteVideo(v);
+                        }}
+                      >
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M2.5 4h11M5.5 4V2.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V4M12.5 4l-.7 9a1 1 0 0 1-1 .9H5.2a1 1 0 0 1-1-.9L3.5 4M6.5 7v4M9.5 7v4" />
+                        </svg>
+                      </button>
                     </div>
-                  </button>
+                  </div>
                 ))}
               </>
             ) : null}
