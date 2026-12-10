@@ -53,6 +53,7 @@ export const App: React.FC = () => {
   const [cmdToast, setCmdToast] = useState<string | null>(null);
   const [selectedVideoUrl, setSelectedVideoUrl] = useState<string | null>(null);
   const [videoBusyPath, setVideoBusyPath] = useState<string | null>(null);
+  const [videoToast, setVideoToast] = useState<string | null>(null);
 
   // Daily Automation Scheduler state (switchable live between Manual / Semi Daily / Safe Drafts Daily!)
   const [schedSnap, setSchedSnap] = useState<SchedulerSnapshot | null>(null);
@@ -400,18 +401,31 @@ export const App: React.FC = () => {
 
   const revealVideo = async (v: VideoAsset) => {
     setVideoBusyPath(v.rel_path);
+    setVideoToast(null);
     try {
       const res = await fetch(`${API_BASE}/api/videos/reveal`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rel_path: v.rel_path }),
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        window.alert(err.detail || err.error || "Could not open file location.");
+        setVideoToast(data.detail || data.error || "Could not open file location.");
+        return;
+      }
+      if (data.revealed === false) {
+        const copyVal = data.folder_path || data.file_path || "";
+        if (copyVal && navigator.clipboard) {
+          navigator.clipboard.writeText(copyVal).catch(() => {});
+        }
+        setVideoToast(
+          `📋 Folder path copied (${copyVal}). Start HQ via open-3d-company-hq.bat once to pop open Explorer directly!`
+        );
+      } else {
+        setVideoToast(`📁 Opened folder for ${v.name}`);
       }
     } catch (err) {
-      window.alert(String(err));
+      setVideoToast(String(err));
     } finally {
       setVideoBusyPath(null);
     }
@@ -2050,6 +2064,11 @@ export const App: React.FC = () => {
             {activeTab === "videos" ? (
               <>
                 <div className="section-hdr">RENDERED SHORTS</div>
+                {videoToast ? (
+                  <div className="rd-status-pill info" style={{ fontSize: 10, wordBreak: "break-word" }}>
+                    {videoToast}
+                  </div>
+                ) : null}
                 {selectedVideoUrl ? (
                   <video
                     key={selectedVideoUrl}

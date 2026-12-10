@@ -534,16 +534,62 @@ async def api_video(rel_path: str):
     return FileResponse(str(target), media_type="video/mp4", filename=target.name)
 
 
+def _win_desktop_name() -> str:
+    if sys.platform != "win32":
+        return "Default"
+    try:
+        import ctypes
+
+        u32 = ctypes.windll.user32
+        k32 = ctypes.windll.kernel32
+        hdesk = u32.GetThreadDesktop(k32.GetCurrentThreadId())
+        buf = ctypes.create_unicode_buffer(256)
+        needed = ctypes.c_uint32(0)
+        if u32.GetUserObjectInformationW(hdesk, 2, buf, ctypes.sizeof(buf), ctypes.byref(needed)):
+            return buf.value or "Default"
+    except Exception:
+        pass
+    return "Default"
+
+
 @app.post("/api/videos/reveal")
 async def api_videos_reveal(req: VideoActionRequest) -> JSONResponse:
     target = _resolve_output_video(req.rel_path)
+    folder = target.parent
+    revealed = True
+    note = ""
     if sys.platform == "win32":
-        subprocess.Popen(f'explorer /select,"{target}"')
+        desk = _win_desktop_name()
+        if desk.lower() != "default":
+            # Running inside an isolated non-interactive desktop (e.g. an AI background shell):
+            # don't spawn invisible explorer.exe processes — return exact paths so the UI copies them cleanly.
+            revealed = False
+            note = "HQ server is running in a background terminal. Double-click open-3d-company-hq.bat to run HQ on your desktop so Explorer pops open directly."
+        else:
+            explorer = Path(os.environ.get("WINDIR", r"C:\Windows")) / "explorer.exe"
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 5  # SW_SHOW
+            subprocess.Popen(
+                f'"{explorer}" /select,"{target}"',
+                startupinfo=si,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+                close_fds=True,
+            )
     elif sys.platform == "darwin":
         subprocess.Popen(["open", "-R", str(target)])
     else:
-        subprocess.Popen(["xdg-open", str(target.parent)])
-    return JSONResponse({"ok": True, "rel_path": req.rel_path})
+        subprocess.Popen(["xdg-open", str(folder)])
+    return JSONResponse(
+        {
+            "ok": True,
+            "revealed": revealed,
+            "rel_path": req.rel_path,
+            "file_path": str(target),
+            "folder_path": str(folder),
+            "note": note,
+        }
+    )
 
 
 @app.post("/api/videos/delete")
