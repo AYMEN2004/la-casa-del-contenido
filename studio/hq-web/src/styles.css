@@ -523,17 +523,82 @@ body,
 }
 
 .video-item {
-  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   width: 100%;
   background: #111827;
   border: 1px solid #243047;
   padding: 6px 8px;
-  cursor: pointer;
   color: #f8fafc;
 }
 
 .video-item.selected {
   border-color: #facc15;
+}
+
+.video-item-main {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.video-item-name {
+  font-family: var(--font-pixel);
+  font-size: 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.video-item-meta {
+  font-size: 10px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.video-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.video-icon-btn {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: #0b1120;
+  border: 1px solid #334155;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.video-icon-btn:hover:not(:disabled) {
+  background: #1e293b;
+  border-color: var(--cyan);
+  color: #67e8f9;
+}
+
+.video-icon-btn.danger:hover:not(:disabled) {
+  background: rgba(225, 29, 72, 0.18);
+  border-color: var(--crimson);
+  color: #fda4af;
+}
+
+.video-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .meeting-banner {
