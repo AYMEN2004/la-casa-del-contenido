@@ -21,7 +21,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-from browser_helper import HumanGateRequired, check_human_gate, connect_channel_browser, find_or_open_tab
+from browser_helper import (
+    HumanGateRequired,
+    check_human_gate,
+    connect_channel_browser,
+    find_or_open_tab,
+    keep_channel_browser_open,
+)
 from bus import EXIT_QUOTA_PAUSED, QuotaLimitReached, StudioBus, detect_quota_error, get_channel_config, get_department_agent_id
 
 
@@ -467,6 +473,7 @@ def run_publisher(
                 bus.emit(agent_id, ch["channel_id"], "publisher", "upload_tower", "paused_quota", str(exc))
                 return EXIT_QUOTA_PAUSED, {"ok": False, "paused_quota": True, "platform": plat, "error": str(exc), "results": results}
             except HumanGateRequired as exc:
+                keep_channel_browser_open(ch)
                 bus.record_upload(job_id, ch["channel_id"], plat, "needs_human", "blocked", post_url=exc.url, error=str(exc))
                 bus.emit(agent_id, ch["channel_id"], "publisher", "upload_tower", "blocked", str(exc), progress=i / max(1, len(targets)), needs_human=True)
                 results.append({"ok": False, "platform": plat, "needs_human": True, "error": str(exc)})

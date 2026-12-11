@@ -866,18 +866,31 @@ async def _parallel_scan_async(
     sources: list[str],
     tt_limit: int = 18,
     ig_limit: int = 14,
+    close_on_exit: bool = False,
 ) -> list[dict[str, Any]]:
     from playwright.async_api import async_playwright
 
     async with async_playwright() as p:
         browser = await p.chromium.connect_over_cdp(f"http://127.0.0.1:{cdp_port}")
-        ctx = browser.contexts[0]
-        tasks = []
-        if "tiktok" in sources:
-            tasks.append(_scan_tiktok_tab(ctx, queries, limit=tt_limit))
-        if "instagram" in sources:
-            tasks.append(_scan_instagram_tab(ctx, queries, limit=ig_limit))
-        batches = await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            ctx = browser.contexts[0]
+            tasks = []
+            if "tiktok" in sources:
+                tasks.append(_scan_tiktok_tab(ctx, queries, limit=tt_limit))
+            if "instagram" in sources:
+                tasks.append(_scan_instagram_tab(ctx, queries, limit=ig_limit))
+            batches = await asyncio.gather(*tasks, return_exceptions=True)
+        finally:
+            if close_on_exit:
+                try:
+                    cdp = await browser.new_browser_cdp_session()
+                    await cdp.send("Browser.close")
+                except Exception:
+                    pass
+            try:
+                await browser.close()
+            except Exception:
+                pass
 
     merged: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -895,8 +908,21 @@ async def _parallel_scan_async(
 
 
 def parallel_scan_platforms(channel_cfg: dict[str, Any], queries: list[str], sources: list[str]) -> list[dict[str, Any]]:
+    from browser_helper import close_channel_chrome, ensure_channel_chrome
+
+    launch = ensure_channel_chrome(channel_cfg)
     cdp_port = int(channel_cfg.get("cdp_port", 9231))
-    return asyncio.run(_parallel_scan_async(cdp_port, queries, sources))
+    launched_by_us = not bool(launch.get("already_running"))
+    try:
+        return asyncio.run(_parallel_scan_async(cdp_port, queries, sources, close_on_exit=launched_by_us))
+    finally:
+        if launched_by_us:
+            close_channel_chrome(
+                cdp_port,
+                pid=launch.get("pid"),
+                profile_dir=launch.get("profile_dir"),
+                wait_sec=4.0,
+            )
 
 
 def probe_remote_metadata(platform: str, url: str) -> dict[str, Any] | None:
