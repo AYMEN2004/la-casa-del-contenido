@@ -1,0 +1,21 @@
+{
+  "name": "hyperframes-remotion-pipeline-benchmark",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-contained Two-Stage HyperFrames + Remotion benchmark",
+  "scripts": {
+    "render:stage2": "remotion render src/index.ts Stage2Overlay",
+    "render:baseline": "remotion render src/index.ts BaselineShort"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.242",
+    "@remotion/cli": "^4.0.242",
+    "@remotion/media-utils": "^4.0.242"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.1",
+    "typescript": "^5.7.2"
+  }
+}
