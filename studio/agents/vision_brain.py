@@ -35,7 +35,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-from bus import get_default_channel_slug, load_studio_config
+from bus import get_channel_config, get_default_channel_slug, load_studio_config
 
 STUDIO_DIR = Path(__file__).resolve().parent.parent
 WORKSPACE_ROOT = STUDIO_DIR.parent
@@ -82,17 +82,61 @@ def _vault_root() -> Path:
     return TEMPLATE_VAULT_ROOT
 
 
-def _resolve_channel_vault_rel(vault: Path) -> str:
-    slug = get_default_channel_slug()
-    candidates = [
-        f"studio/channels/channel-01-{slug}.md",
-        f"studio/channels/{slug}.md",
-        "studio/channels/channel-template.md",
-    ]
+def _session_slot(agent_key: str, channel_slug: str | None = None) -> str:
+    """
+    Shared Departments + Per-Channel Isolated Memory Folders:
+    - HQ-wide roles (`palermo`, `professor`, `nairobi`, `boss_voice`) keep a single slot.
+    - Channel-scoped creative roles (`berlin`, `rio`, `denver`, `helsinki`) keep the primary channel's
+      existing slot (`berlin`, `rio`, `denver`) for backwards compatibility, and use strictly isolated
+      `<agent>::<channel_slug>` slots for Channel 2, Channel 3, etc. so niches NEVER bleed together!
+    """
+    if agent_key in ("palermo", "professor", "nairobi", "boss_voice"):
+        return agent_key
+    primary = get_default_channel_slug()
+    slug = (channel_slug or "").strip()
+    if not slug or slug == primary:
+        return agent_key
+    return f"{agent_key}::{slug}"
+
+
+def _resolve_channel_vault_rel(vault: Path, channel_slug: str | None = None) -> str:
+    slug = (channel_slug or "").strip() or get_default_channel_slug()
+    try:
+        ch = get_channel_config(slug)
+        explicit = str(ch.get("obsidian_doc") or "").strip()
+        if explicit and (vault / explicit).exists():
+            return explicit
+        cid = str(ch.get("channel_id") or "").strip()
+        candidates = [
+            f"studio/channels/{cid}-{slug}.md",
+            f"studio/channels/channel-01-{slug}.md",
+            f"studio/channels/channel-02-{slug}.md",
+            f"studio/channels/channel-03-{slug}.md",
+            f"studio/channels/{slug}.md",
+            "studio/channels/channel-template.md",
+        ]
+    except Exception:
+        candidates = [
+            f"studio/channels/channel-01-{slug}.md",
+            f"studio/channels/{slug}.md",
+            "studio/channels/channel-template.md",
+        ]
     for rel in candidates:
         if (vault / rel).exists():
             return rel
     return candidates[-1]
+
+
+def _resolve_channel_reference_rel(vault: Path, channel_slug: str | None = None) -> str:
+    slug = (channel_slug or "").strip() or get_default_channel_slug()
+    try:
+        ch = get_channel_config(slug)
+        explicit = str(ch.get("reference_spec") or "").strip()
+        if explicit and (vault / explicit).exists():
+            return explicit
+    except Exception:
+        pass
+    return "studio/references/ranking-shorts-spec.md"
 
 
 def _resolve_profile_vault_rel(vault: Path) -> str:
@@ -106,9 +150,10 @@ def _private_directives_path(agent_key: str) -> Path:
     return PRIVATE_CHATS_DIR / f"{agent_key}_directives.md"
 
 
-def _role_vault_files(agent_key: str, vault: Path | None = None) -> list[str]:
+def _role_vault_files(agent_key: str, vault: Path | None = None, channel_slug: str | None = None) -> list[str]:
     v = vault or _vault_root()
-    ch_rel = _resolve_channel_vault_rel(v)
+    ch_rel = _resolve_channel_vault_rel(v, channel_slug)
+    ref_rel = _resolve_channel_reference_rel(v, channel_slug)
     prof_rel = _resolve_profile_vault_rel(v)
     mapping: dict[str, list[str]] = {
         "professor": [
@@ -133,7 +178,7 @@ def _role_vault_files(agent_key: str, vault: Path | None = None) -> list[str]:
         ],
         "denver": [
             "studio/agents/denver-editor-bible.md",
-            "studio/references/ranking-shorts-spec.md",
+            ref_rel,
             ch_rel,
             prof_rel,
         ],
@@ -179,10 +224,10 @@ def detect_backend() -> str:
     )
 
 
-def _compute_role_vault_hash(agent_key: str) -> str:
+def _compute_role_vault_hash(agent_key: str, channel_slug: str | None = None) -> str:
     vault = _vault_root()
     h = hashlib.sha256()
-    for rel in _role_vault_files(agent_key, vault):
+    for rel in _role_vault_files(agent_key, vault, channel_slug):
         fp = vault / rel
         h.update(rel.encode("utf-8"))
         if fp.exists():
@@ -190,11 +235,11 @@ def _compute_role_vault_hash(agent_key: str) -> str:
     return h.hexdigest()[:16]
 
 
-def _load_role_context_bundle(agent_key: str) -> str:
-    """Concatenate ONLY this agent's role-scoped vault files + its own private directives (strictly isolated)."""
+def _load_role_context_bundle(agent_key: str, channel_slug: str | None = None) -> str:
+    """Concatenate ONLY this agent's role-scoped vault files for this channel + its own private directives."""
     vault = _vault_root()
     chunks: list[str] = []
-    for rel in _role_vault_files(agent_key, vault):
+    for rel in _role_vault_files(agent_key, vault, channel_slug):
         fp = vault / rel
         if not fp.exists():
             fp = TEMPLATE_VAULT_ROOT / rel
@@ -458,13 +503,14 @@ def _run_codex(
     prompt: str,
     *,
     agent_key: str,
+    channel_slug: str | None = None,
     image_paths: list[Path] | None = None,
     timeout_sec: int = 120,
 ) -> tuple[str | None, str]:
     codex_bin = shutil.which("codex")
     if not codex_bin:
         raise FileNotFoundError("`codex` CLI not found in PATH.")
-    context = _load_role_context_bundle(agent_key)
+    context = _load_role_context_bundle(agent_key, channel_slug)
     full_prompt = (
         f"ROLE KNOWLEDGE BASE (read-only context):\n{context}\n\n"
         f"TASK:\n{prompt}\n"
@@ -501,6 +547,7 @@ def _run_gemini_api(
     prompt: str,
     *,
     agent_key: str,
+    channel_slug: str | None = None,
     image_paths: list[Path] | None = None,
     timeout_sec: int = 120,
 ) -> tuple[str | None, str]:
@@ -508,7 +555,7 @@ def _run_gemini_api(
     if not api_key:
         raise RuntimeError("`GEMINI_API_KEY` not set in environment or `studio/.env`.")
     api_model = _read_studio_env_value("STUDIO_GEMINI_API_MODEL") or DEFAULT_GEMINI_API_MODEL
-    context = _load_role_context_bundle(agent_key)
+    context = _load_role_context_bundle(agent_key, channel_slug)
 
     parts: list[dict[str, Any]] = []
     for img in (image_paths or []):
@@ -556,6 +603,7 @@ def _run_backend(
     prompt: str,
     *,
     agent_key: str,
+    channel_slug: str | None = None,
     model: str = DEFAULT_VISION_MODEL,
     resume_id: str | None = None,
     image_paths: list[Path] | None = None,
@@ -566,34 +614,37 @@ def _run_backend(
     if backend == "claude":
         return _run_claude(prompt, resume_id=resume_id, timeout_sec=timeout_sec)
     if backend == "codex":
-        return _run_codex(prompt, agent_key=agent_key, image_paths=image_paths, timeout_sec=timeout_sec)
+        return _run_codex(prompt, agent_key=agent_key, channel_slug=channel_slug, image_paths=image_paths, timeout_sec=timeout_sec)
     if backend == "gemini_api":
-        return _run_gemini_api(prompt, agent_key=agent_key, image_paths=image_paths, timeout_sec=timeout_sec)
+        return _run_gemini_api(prompt, agent_key=agent_key, channel_slug=channel_slug, image_paths=image_paths, timeout_sec=timeout_sec)
     raise ValueError(f"Unsupported backend '{backend}'")
 
 
 def ensure_agent_onboarded(
     agent_key: str,
     *,
+    channel_slug: str | None = None,
     model: str = DEFAULT_VISION_MODEL,
     force: bool = False,
 ) -> dict[str, Any]:
     """
-    ONE-TIME READ-ONCE ONBOARDING:
-    For stateful CLI backends (`agy`, `claude`), gives each specialist direct read access
-    to its role-relevant Obsidian documents ONCE and caches `conversation_id` + SHA-256 hash.
-    For stateless backends (`codex`, `gemini_api`), validates the local role vault bundle.
+    ONE-TIME READ-ONCE ONBOARDING (Per-Channel Memory Folder Isolated!):
+    Gives each department specialist direct read access ONLY to its base craft bible
+    + the active channel's Obsidian spec ONCE and caches `conversation_id` under `<agent>::<channel>`.
     """
-    role_files = _role_vault_files(agent_key)
+    slot = _session_slot(agent_key, channel_slug)
+    role_files = _role_vault_files(agent_key, channel_slug=channel_slug)
     backend = detect_backend()
     vault = _vault_root()
-    cur_hash = _compute_role_vault_hash(agent_key)
+    cur_hash = _compute_role_vault_hash(agent_key, channel_slug)
 
     if backend in ("codex", "gemini_api"):
         return {
             "agent": agent_key,
+            "slot": slot,
+            "channel_slug": channel_slug,
             "backend": backend,
-            "conversation_id": f"{backend}-stateless-{agent_key}",
+            "conversation_id": f"{backend}-stateless-{slot}",
             "model": _read_studio_env_value("STUDIO_GEMINI_API_MODEL") or DEFAULT_GEMINI_API_MODEL if backend == "gemini_api" else (_read_studio_env_value("STUDIO_CODEX_MODEL") or "default"),
             "vault_root": str(vault),
             "vault_files_read": role_files,
@@ -602,7 +653,7 @@ def ensure_agent_onboarded(
         }
 
     sessions = _load_sessions()
-    rec = sessions.get(agent_key)
+    rec = sessions.get(slot)
     rec_backend = (rec or {}).get("backend") or "agy"
 
     if (
@@ -644,8 +695,14 @@ def ensure_agent_onboarded(
                     f"{ptxt[:3200]}\n"
                 )
 
+    channel_scope_line = (
+        f"ACTIVE CHANNEL MEMORY FOLDER ONLY: `{channel_slug}` (Strictly stay inside THIS channel's niche, tone, and style rules; NEVER bleed rules from any other channel!)\n"
+        if channel_slug
+        else ""
+    )
     onboarding_prompt = (
         f"ONE-TIME ONBOARDING — You are now permanently initialized as {role_label}.\n"
+        f"{channel_scope_line}"
         f"You have direct read access to the studio knowledge vault at: {vault}\n\n"
         "Read ONLY these role-relevant documents ONCE right now to build your permanent knowledge of the owner's taste, rules, and standards:\n"
         f"{file_bullets}\n"
@@ -661,12 +718,13 @@ def ensure_agent_onboarded(
         backend,
         onboarding_prompt,
         agent_key=agent_key,
+        channel_slug=channel_slug,
         model=model,
         resume_id=None,
         timeout_sec=120,
     )
     if not conv_id:
-        raise RuntimeError(f"Onboarding for {agent_key} via {backend} did not return a session/conversation ID.")
+        raise RuntimeError(f"Onboarding for {slot} via {backend} did not return a session/conversation ID.")
 
     parsed = {}
     try:
@@ -676,6 +734,8 @@ def ensure_agent_onboarded(
 
     rec = {
         "agent": agent_key,
+        "slot": slot,
+        "channel_slug": channel_slug or get_default_channel_slug(),
         "backend": backend,
         "conversation_id": conv_id,
         "model": model if backend == "agy" else (_read_studio_env_value("STUDIO_CLAUDE_MODEL") or "claude-default"),
@@ -686,7 +746,7 @@ def ensure_agent_onboarded(
         "onboarded_at": datetime.now(timezone.utc).isoformat(),
         "onboarding_ack": parsed,
     }
-    sessions[agent_key] = rec
+    sessions[slot] = rec
     _save_sessions(sessions)
     return rec
 
@@ -695,19 +755,22 @@ def _invoke_specialist_json(
     agent_key: str,
     task_prompt: str,
     *,
+    channel_slug: str | None = None,
     image_paths: list[Path] | None = None,
     model: str = DEFAULT_VISION_MODEL,
     timeout_sec: int = 120,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Invoke the specialist via the active backend (with persistent `--resume` on `agy`/`claude`)."""
+    """Invoke the specialist via the active backend (with per-channel isolated `--resume` slots)."""
+    slot = _session_slot(agent_key, channel_slug)
     backend = detect_backend()
-    rec = ensure_agent_onboarded(agent_key, model=model)
+    rec = ensure_agent_onboarded(agent_key, channel_slug=channel_slug, model=model)
 
     if backend in ("codex", "gemini_api"):
         _cid, reply = _run_backend(
             backend,
             task_prompt,
             agent_key=agent_key,
+            channel_slug=channel_slug,
             model=model,
             image_paths=image_paths,
             timeout_sec=timeout_sec,
@@ -720,6 +783,7 @@ def _invoke_specialist_json(
             backend,
             task_prompt,
             agent_key=agent_key,
+            channel_slug=channel_slug,
             model=model,
             resume_id=conv_id,
             image_paths=image_paths,
@@ -727,12 +791,13 @@ def _invoke_specialist_json(
         )
     except Exception:
         # Session may have been pruned or timed out -> cleanly re-onboard once and retry
-        rec = ensure_agent_onboarded(agent_key, model=model, force=True)
+        rec = ensure_agent_onboarded(agent_key, channel_slug=channel_slug, model=model, force=True)
         conv_id = rec["conversation_id"]
         new_id, reply = _run_backend(
             backend,
             task_prompt,
             agent_key=agent_key,
+            channel_slug=channel_slug,
             model=model,
             resume_id=conv_id,
             image_paths=image_paths,
@@ -740,13 +805,13 @@ def _invoke_specialist_json(
         )
 
     sessions = _load_sessions()
-    if agent_key in sessions:
-        sessions[agent_key]["backend"] = backend
-        sessions[agent_key]["conversation_id"] = new_id or conv_id
-        sessions[agent_key]["turns"] = int(sessions[agent_key].get("turns", 1)) + 1
-        sessions[agent_key]["last_used_at"] = datetime.now(timezone.utc).isoformat()
+    if slot in sessions:
+        sessions[slot]["backend"] = backend
+        sessions[slot]["conversation_id"] = new_id or conv_id
+        sessions[slot]["turns"] = int(sessions[slot].get("turns", 1)) + 1
+        sessions[slot]["last_used_at"] = datetime.now(timezone.utc).isoformat()
         _save_sessions(sessions)
-        rec = sessions[agent_key]
+        rec = sessions[slot]
 
     return _extract_json_payload(reply), rec
 
@@ -759,6 +824,8 @@ def berlin_plan_strategy_meeting(
     channel_display: str,
     channel_handle: str,
     *,
+    channel_slug: str | None = None,
+    channel_niche: str | None = None,
     agenda: str | None = None,
     past_titles: list[str] | None = None,
     recent_rejections: list[str] | None = None,
@@ -767,21 +834,22 @@ def berlin_plan_strategy_meeting(
     model: str = DEFAULT_VISION_MODEL,
 ) -> dict[str, Any]:
     """
-    Resume Berlin's onboarded session to produce a REAL, episode-specific Creative Strategy
+    Resume Berlin's channel-isolated session to produce a REAL, episode-specific Creative Strategy
     that directly drives Rio's search queries + Vision rules and Denver's pacing + label vibe!
     """
     past_list = [t for t in (past_titles or []) if t][:14]
     rej_list = [r for r in (recent_rejections or []) if r][:10]
     vidiq_list = [k for k in (vidiq_keywords or []) if k][:12]
+    niche_desc = (channel_niche or "Funny & Viral Animal Ranking Moments").strip()
 
     task_prompt = (
-        f'PRE-PRODUCTION STRATEGY MEETING — Channel: {channel_display} ({channel_handle})\n'
-        f'Owner direction/agenda (treat as topic preference): {json.dumps(agenda or "AUTO — invent a fresh, viral, non-repeated cat topic")}\n'
+        f'PRE-PRODUCTION STRATEGY MEETING — Channel: {channel_display} ({channel_handle}) | Niche: {niche_desc}\n'
+        f'Owner direction/agenda (treat as topic preference): {json.dumps(agenda or f"AUTO — invent a fresh, viral, non-repeated topic strictly matching this channel niche ({niche_desc})")}\n'
         f'Clip #1 mode: {"Owner supplied custom hook .mp4 + 4 real clips" if has_custom_hook else "5/5 real viral TikTok/Instagram clips (AI hook OFF)"}\n'
-        f'Past titles already produced (DO NOT REPEAT): {json.dumps(past_list)}\n'
+        f'Past titles already produced for THIS channel (DO NOT REPEAT): {json.dumps(past_list)}\n'
         f'Recent clip rejection lessons from studio.db: {json.dumps(rej_list)}\n'
         f'Cached vidIQ trend keywords (if any): {json.dumps(vidiq_list)}\n\n'
-        "Do NOT edit files or run shell commands. Using your Strategist Bible, lock in the exact episode brief that will direct Rio (Scout) and Denver (Editor).\n"
+        "Do NOT edit files or run shell commands. Using your Strategist Bible + THIS channel's Obsidian folder ONLY, lock in the exact episode brief that will direct Rio (Scout) and Denver (Editor).\n"
         "Return ONLY valid JSON:\n"
         '{"keyword1": str, "topic": str, "topicColor": str, "search_queries": [str, str, str], '
         '"rio_visual_criteria": str, "rio_avoid": str, "denver_pacing_notes": str, '
@@ -789,10 +857,11 @@ def berlin_plan_strategy_meeting(
         '"meeting_lines": {"berlin_pitch": str, "rio_plan": str, "denver_plan": str, "professor_signoff": str}}'
     )
 
-    plan, rec = _invoke_specialist_json("berlin", task_prompt, model=model, timeout_sec=90)
+    plan, rec = _invoke_specialist_json("berlin", task_prompt, channel_slug=channel_slug, model=model, timeout_sec=90)
     kw = " ".join(str(plan.get("keyword1") or "Funniest").split()[:1]).title()
-    topic_words = [w for w in str(plan.get("topic") or "Cat Fail").split() if w]
-    topic = " ".join(topic_words[:2]).title() if len(topic_words) >= 2 else (f"{topic_words[0].title()} Cat" if topic_words else "Cat Fail")
+    default_fallback_topic = "Cat Fail" if ("cat" in niche_desc.lower() and "all" not in niche_desc.lower()) else "Animal Fail"
+    topic_words = [w for w in str(plan.get("topic") or default_fallback_topic).split() if w]
+    topic = " ".join(topic_words[:2]).title() if len(topic_words) >= 2 else (f"{topic_words[0].title()} Moments" if topic_words else default_fallback_topic)
     color = str(plan.get("topicColor") or "#00E5FF").strip()
     if not re.fullmatch(r"#[0-9A-Fa-f]{6}", color):
         color = "#00E5FF"
@@ -828,6 +897,7 @@ def vision_review_candidates(
     topic_title: str,
     job_id: str,
     *,
+    channel_slug: str | None = None,
     meeting_directives: dict[str, Any] | None = None,
     model: str = DEFAULT_VISION_MODEL,
 ) -> dict[str, dict[str, Any]]:
@@ -893,7 +963,7 @@ def vision_review_candidates(
     )
 
     img_paths = [Path(item["jpg"]) for item in prepped]
-    data, _rec = _invoke_specialist_json("rio", task_prompt, image_paths=img_paths, model=model, timeout_sec=110)
+    data, _rec = _invoke_specialist_json("rio", task_prompt, channel_slug=channel_slug, image_paths=img_paths, model=model, timeout_sec=110)
     out: dict[str, dict[str, Any]] = {}
     for v in data.get("verdicts", []):
         uid = str(v.get("clip_uid") or "")
@@ -923,6 +993,7 @@ def vision_plan_edits(
     topic_title: str,
     job_id: str,
     *,
+    channel_slug: str | None = None,
     locked_opener: bool = False,
     meeting_directives: dict[str, Any] | None = None,
     model: str = DEFAULT_VISION_MODEL,
@@ -972,7 +1043,7 @@ def vision_plan_edits(
     )
 
     img_paths = [Path(p["jpg"]) for p in prepped]
-    raw_plan, rec = _invoke_specialist_json("denver", task_prompt, image_paths=img_paths, model=model, timeout_sec=120)
+    raw_plan, rec = _invoke_specialist_json("denver", task_prompt, channel_slug=channel_slug, image_paths=img_paths, model=model, timeout_sec=120)
     by_idx: dict[int, dict[str, Any]] = {}
     dur_by_idx = {p["idx"]: p["duration_sec"] for p in prepped}
 

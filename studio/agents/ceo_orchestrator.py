@@ -20,18 +20,22 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from bus import EXIT_QUOTA_PAUSED, StudioBus, get_channel_config, load_studio_config, write_ticket
+from bus import EXIT_QUOTA_PAUSED, StudioBus, get_channel_config, get_department_agent_id, load_studio_config, write_ticket
 
 AGENTS_DIR = Path(__file__).resolve().parent
 
 
 def _allowed_agent_ids() -> set[str]:
-    cfg = load_studio_config()
-    ids = {"ceo", "content-advisor", "shared-flow-agent", "systems-engineer"}
-    for ch in cfg["channels"]:
-        slug = ch["slug"]
-        ids.update({f"{slug}-scraper", f"{slug}-editor", f"{slug}-publisher"})
-    return ids
+    """Keep the 3D HQ roster strictly to our lean 7 Shared Department specialists across all channels."""
+    return {
+        "ceo",
+        "content-advisor",
+        "shared-flow-agent",
+        "systems-engineer",
+        get_department_agent_id("scraper"),
+        get_department_agent_id("editor"),
+        get_department_agent_id("publisher"),
+    }
 
 
 def append_obsidian_run_log(summary: dict[str, Any]) -> Path | None:

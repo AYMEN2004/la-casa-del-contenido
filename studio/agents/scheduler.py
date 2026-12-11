@@ -117,6 +117,7 @@ def save_scheduler_config(patch: dict[str, Any]) -> dict[str, Any]:
     prev_mode = cur.get("mode", "manual_only")
     prev_time = cur.get("run_time", "09:00")
     prev_kill = bool(cur.get("kill_switch", False))
+    prev_channels = list(cur.get("channels") or [])
 
     if "mode" in patch:
         m = str(patch["mode"]).strip().lower()
@@ -145,12 +146,13 @@ def save_scheduler_config(patch: dict[str, Any]) -> dict[str, Any]:
         cur["notify_telegram"] = bool(patch["notify_telegram"])
 
     # Arm `start_date` to the NEXT strictly-future occurrence whenever enabling/changing schedule
-    # so clicking SEMI DAILY / SAFE DRAFTS DAILY / SAVE NEVER launches production immediately!
+    # so clicking SEMI DAILY / SAFE DRAFTS DAILY / SAVE / channel toggles NEVER launches production immediately!
     if cur["mode"] == "manual_only" or cur.get("kill_switch"):
         cur["start_date"] = None
     elif (
         cur["mode"] != prev_mode
         or cur["run_time"] != prev_time
+        or cur["channels"] != prev_channels
         or (prev_kill and not cur.get("kill_switch"))
         or not cur.get("start_date")
     ):

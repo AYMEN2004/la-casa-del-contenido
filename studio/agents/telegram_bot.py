@@ -1780,6 +1780,18 @@ def run_bot_forever() -> int:
     me = tg.call("getMe", timeout=15)
     bot_user = (me.get("result") or {}).get("username", "unknown")
     tg.set_my_commands(BOT_COMMANDS)
+    try:
+        tm = load_topics_map()
+        hq_cid = tm.get("hq_chat_id")
+        if hq_cid:
+            sync_res = setup_hq_forum_topics(tg, int(hq_cid))
+            if sync_res.get("created"):
+                print(
+                    f"[telegram-bot] Auto-provisioned new HQ topics: {sync_res['created']}",
+                    flush=True,
+                )
+    except Exception as exc:
+        print(f"[telegram-bot] Startup topic sync skipped: {mask_secrets(str(exc), token)}", flush=True)
     print(
         f"[telegram-bot] Online as @{bot_user} -> HQ {hq_url} | allowed_users={len(allowed_users)} allowed_chats={len(allowed_chats)}",
         flush=True,

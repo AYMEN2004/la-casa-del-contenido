@@ -65,6 +65,7 @@ export interface JobRecord {
 export interface VideoAsset {
   name: string;
   rel_path: string;
+  channel?: string;
   url: string;
   size_mb: number;
   mtime: number;
@@ -143,6 +144,8 @@ export interface StudioSnapshot {
     display_name: string;
     handle: string;
     niche: string;
+    format_template?: string;
+    departments?: string[];
     topic_presets?: Array<{ keyword1: string; topic: string }>;
   }>;
   agents: AgentRecord[];

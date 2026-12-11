@@ -233,18 +233,21 @@ def list_rendered_videos() -> list[dict[str, Any]]:
     videos: list[dict[str, Any]] = []
     if not OUTPUT_DIR.exists():
         return videos
+    default_slug = get_default_channel_slug()
     for mp4 in sorted(OUTPUT_DIR.rglob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True):
         rel = mp4.relative_to(OUTPUT_DIR).as_posix()
+        ch_slug = rel.split("/", 1)[0] if "/" in rel else default_slug
         videos.append(
             {
                 "name": mp4.name,
                 "rel_path": rel,
+                "channel": ch_slug,
                 "url": f"/api/video/{rel}",
                 "size_mb": round(mp4.stat().st_size / (1024 * 1024), 2),
                 "mtime": int(mp4.stat().st_mtime),
             }
         )
-    return videos[:20]
+    return videos[:40]
 
 
 def build_full_snapshot() -> dict[str, Any]:

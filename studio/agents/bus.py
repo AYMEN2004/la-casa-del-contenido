@@ -120,6 +120,18 @@ def get_primary_channel() -> dict[str, Any]:
     raise KeyError("No channels configured in studio/config/channels.json")
 
 
+def get_department_agent_id(dept: str) -> str:
+    """
+    Resolve the shared Department agent_id used by the 3D HQ & live roster
+    (e.g. `scraper` -> `<primary_slug>-scraper`, keeping 1 lean department crew across all channels!).
+    """
+    primary = get_default_channel_slug()
+    d = (dept or "").strip().lower()
+    if d in ("scraper", "editor", "publisher"):
+        return f"{primary}-{d}"
+    return d
+
+
 def get_channel_config(slug_or_id: str | None = None) -> dict[str, Any]:
     cfg = load_studio_config()
     target = slug_or_id or get_default_channel_slug()

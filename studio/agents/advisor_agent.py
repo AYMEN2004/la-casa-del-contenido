@@ -99,40 +99,55 @@ def invent_creative_concept(
     past_titles = {
         str(j.get("title", "")).strip().lower()
         for j in bus.get_snapshot().get("recent_jobs", [])
+        if j.get("channel_id") == ch.get("channel_id")
     }
 
-    # Curated topic-matched superlatives (NO awkward random 'Cringiest Orange Cat' mismatches!)
-    topic_pool = [
-        ("Orange Cat", "#FF9F1C", ["Funniest", "Wildest", "Weirdest", "Best", "Clumsiest"], ["OneOrangeBraincell", "StartledCats"], ["orange cat behavior funny", "orange cat fail", "ginger cat chaos"]),
-        ("Black Cat", "#00E5FF", ["Weirdest", "Funniest", "Wildest", "Best"], ["blackcats", "StartledCats"], ["black cat behavior funny", "black cat fail", "void cat chaos"]),
-        ("Cat Prank", "#FFE600", ["Funniest", "Best", "Wildest", "Sneakiest"], ["StartledCats", "CatSlaps"], ["cat startled jump funny", "cat cucumber prank real", "cat prank reaction"]),
-        ("Cat vs Dog", "#00E5FF", ["Funniest", "Best", "Wildest"], ["CatsAndDogsBFF", "CatSlaps"], ["cat slaps dog funny", "cat vs dog funny real", "cat scares dog"]),
-        ("Cat Fail", "#38BDF8", ["Funniest", "Clumsiest", "Wildest", "Best"], ["miscatculations", "Catculations"], ["cat jump fail real", "funny cat fail caught on camera", "clumsy cat fall"]),
-        ("Smart Cat", "#10B981", ["Smartest", "Funniest", "Best", "Wildest"], ["CatsBeingCats", "FunnyAnimals"], ["smart cat opens door", "clever cat caught on camera"]),
-        ("Ninja Cat", "#A855F7", ["Wildest", "Funniest", "Best"], ["StartledCats", "miscatculations"], ["cat parkour jump fail", "cat wall jump funny"]),
-        ("Grumpy Cat", "#F43F5E", ["Funniest", "Best", "Wildest"], ["CatSlaps", "CatsBeingCats"], ["angry cat slap funny", "spicy cat attitude", "grumpy cat reaction real"]),
-        ("Kitten Fail", "#FACC15", ["Funniest", "Clumsiest", "Cutest", "Best"], ["StartledCats", "FunnyAnimals"], ["funny kitten fail", "clumsy kitten jump", "chaotic kitten real"]),
-        ("Bath Cat", "#06B6D4", ["Funniest", "Wildest", "Best"], ["CatsBeingCats", "StartledCats"], ["cat falls in water funny", "cat bath reaction real"]),
-        ("Sneaky Cat", "#FB923C", ["Sneakiest", "Funniest", "Best"], ["CatsBeingCats", "CatSlaps"], ["cat stealing food caught on camera", "sneaky cat busted funny"]),
-        ("Midnight Cat", "#818CF8", ["Wildest", "Weirdest", "Funniest"], ["StartledCats", "blackcats"], ["cat 3am zoomies funny", "crazy cat zoomies real"]),
-    ]
+    # Build channel-scoped topic pool: use `topic_presets` from channels.json for multi-niche channels
+    # (e.g. All-Animals Channel 2!), falling back to curated cat topics only for cat-specific channels!
+    niche_low = str(ch.get("niche") or "").lower()
+    is_all_animals = ("all animal" in niche_low) or ("animal" in niche_low and "cat" not in niche_low)
+
+    cfg_presets = ch.get("topic_presets") or []
+    topic_pool: list[tuple[str, str, list[str], list[str], list[str]]] = []
+    if is_all_animals and cfg_presets:
+        for p in cfg_presets:
+            t = str(p.get("topic") or "Animal Fail").strip()
+            col = str(p.get("topicColor") or "#00E5FF")
+            kw_main = str(p.get("keyword1") or "Funniest")
+            kws = list(dict.fromkeys([kw_main, "Funniest", "Wildest", "Craziest", "Best"]))
+            qs = list(p.get("search_queries") or [f"{t.lower()} funny real", f"{t.lower()} viral"])
+            topic_pool.append((t, col, kws, list(p.get("reddit_subs") or ["FunnyAnimals"]), qs))
+    else:
+        topic_pool = [
+            ("Orange Cat", "#FF9F1C", ["Funniest", "Wildest", "Weirdest", "Best", "Clumsiest"], ["OneOrangeBraincell", "StartledCats"], ["orange cat behavior funny", "orange cat fail", "ginger cat chaos"]),
+            ("Black Cat", "#00E5FF", ["Weirdest", "Funniest", "Wildest", "Best"], ["blackcats", "StartledCats"], ["black cat behavior funny", "black cat fail", "void cat chaos"]),
+            ("Cat Prank", "#FFE600", ["Funniest", "Best", "Wildest", "Sneakiest"], ["StartledCats", "CatSlaps"], ["cat startled jump funny", "cat cucumber prank real", "cat prank reaction"]),
+            ("Cat vs Dog", "#00E5FF", ["Funniest", "Best", "Wildest"], ["CatsAndDogsBFF", "CatSlaps"], ["cat slaps dog funny", "cat vs dog funny real", "cat scares dog"]),
+            ("Cat Fail", "#38BDF8", ["Funniest", "Clumsiest", "Wildest", "Best"], ["miscatculations", "Catculations"], ["cat jump fail real", "funny cat fail caught on camera", "clumsy cat fall"]),
+            ("Smart Cat", "#10B981", ["Smartest", "Funniest", "Best", "Wildest"], ["CatsBeingCats", "FunnyAnimals"], ["smart cat opens door", "clever cat caught on camera"]),
+            ("Ninja Cat", "#A855F7", ["Wildest", "Funniest", "Best"], ["StartledCats", "miscatculations"], ["cat parkour jump fail", "cat wall jump funny"]),
+            ("Grumpy Cat", "#F43F5E", ["Funniest", "Best", "Wildest"], ["CatSlaps", "CatsBeingCats"], ["angry cat slap funny", "spicy cat attitude", "grumpy cat reaction real"]),
+            ("Kitten Fail", "#FACC15", ["Funniest", "Clumsiest", "Cutest", "Best"], ["StartledCats", "FunnyAnimals"], ["funny kitten fail", "clumsy kitten jump", "chaotic kitten real"]),
+            ("Sneaky Cat", "#FB923C", ["Sneakiest", "Funniest", "Best"], ["CatsBeingCats", "CatSlaps"], ["cat stealing food caught on camera", "sneaky cat busted funny"]),
+            ("Midnight Cat", "#818CF8", ["Wildest", "Weirdest", "Funniest"], ["StartledCats", "blackcats"], ["cat 3am zoomies funny", "crazy cat zoomies real"]),
+        ]
 
     if custom_direction and custom_direction.strip():
         raw_dir = custom_direction.strip()
         low_dir = raw_dir.lower()
-        # Honor explicit superlative if the user wrote one (e.g. "cringiest", "weirdest", "best")
         explicit_kw = next(
-            (kw for kw in ("Funniest", "Weirdest", "Best", "Wildest", "Cringiest", "Clumsiest", "Sneakiest") if kw.lower() in low_dir),
+            (kw for kw in ("Funniest", "Weirdest", "Best", "Wildest", "Cringiest", "Clumsiest", "Sneakiest", "Smartest", "Cutest") if kw.lower() in low_dir),
             None,
         )
         cleaned = raw_dir
         if explicit_kw:
             cleaned = " ".join(w for w in raw_dir.split() if w.lower() != explicit_kw.lower()).strip()
         words = [w for w in cleaned.split() if w]
-        topic = " ".join(words[:2]).title() if len(words) >= 2 else (f"{words[0].title()} Cat" if words else "Cat Fail")
+        default_noun = "Animal" if is_all_animals else "Cat"
+        topic = " ".join(words[:2]).title() if len(words) >= 2 else (f"{words[0].title()} {default_noun}" if words else f"{default_noun} Fail")
         keyword1 = explicit_kw or random.choice(["Funniest", "Best", "Wildest"])
         color = "#FF9F1C" if "orange" in topic.lower() else "#00E5FF"
-        subs = ["OneOrangeBraincell", "StartledCats"] if "orange" in topic.lower() else ["StartledCats", "CatsBeingCats", "FunnyAnimals"]
+        subs = ["FunnyAnimals"] if is_all_animals else (["OneOrangeBraincell", "StartledCats"] if "orange" in topic.lower() else ["StartledCats", "CatsBeingCats", "FunnyAnimals"])
         queries = [f"{topic.lower()} funny real", f"{topic.lower()} fail", raw_dir]
     else:
         chosen = None
@@ -451,15 +466,28 @@ def coordinate_channel_job(ticket: dict[str, Any]) -> tuple[int, dict[str, Any]]
             if not manual_spec and not dry_run:
                 failed_topic = str(preset.get("topic") or "").lower()
                 recent_titles = " ".join(
-                    str(j.get("title") or "").lower() for j in (bus.get_snapshot().get("recent_jobs") or [])[:4]
+                    str(j.get("title") or "").lower()
+                    for j in (bus.get_snapshot().get("recent_jobs") or [])[:6]
+                    if j.get("channel_id") == ch.get("channel_id")
                 )
-                fallback_pool = [
-                    ("Sneakiest", "Cat Heist", "#FF9F1C", ["sneaky cat stealing food", "cat heist funny", "mischievous cat caught"]),
-                    ("Wildest", "Orange Cat", "#FFE600", ["orange cat behavior funny", "crazy orange cat viral", "orange cat chaos"]),
-                    ("Craziest", "Cat Jump", "#A855F7", ["cat crazy jump parkour", "cat jumping high fail", "ninja cat jump"]),
-                    ("Funniest", "Cat Fail", "#00E5FF", ["funny cat fail viral", "cat jumping fail funny", "clumsy cat funny"]),
-                    ("Spiciest", "Grumpy Cat", "#F43F5E", ["angry cat slap funny", "spicy cat attitude", "grumpy cat reaction"]),
-                ]
+                niche_low = str(ch.get("niche") or "").lower()
+                is_all_animals = ("all animal" in niche_low) or ("animal" in niche_low and "cat" not in niche_low)
+                if is_all_animals:
+                    fallback_pool = [
+                        ("Funniest", "Dog Fail", "#FF9F1C", ["funny dog fail real", "clumsy dog jump fail", "dog funny moments viral"]),
+                        ("Wildest", "Animal Fail", "#00E5FF", ["funny animal fails caught on camera", "hilarious animals real", "funny pets chaos"]),
+                        ("Sneakiest", "Raccoon Heist", "#A855F7", ["sneaky raccoon stealing food", "funny raccoon caught on camera", "raccoon chaos real"]),
+                        ("Smartest", "Clever Animal", "#10B981", ["smart dog opens door funny", "clever animals caught on camera", "genius pet moments"]),
+                        ("Craziest", "Wild Animal", "#FFE600", ["funny wild animals caught on camera", "crazy animal reaction real", "funny bird duck chaos"]),
+                    ]
+                else:
+                    fallback_pool = [
+                        ("Sneakiest", "Cat Heist", "#FF9F1C", ["sneaky cat stealing food", "cat heist funny", "mischievous cat caught"]),
+                        ("Wildest", "Orange Cat", "#FFE600", ["orange cat behavior funny", "crazy orange cat viral", "orange cat chaos"]),
+                        ("Craziest", "Cat Jump", "#A855F7", ["cat crazy jump parkour", "cat jumping high fail", "ninja cat jump"]),
+                        ("Funniest", "Cat Fail", "#00E5FF", ["funny cat fail viral", "cat jumping fail funny", "clumsy cat funny"]),
+                        ("Spiciest", "Grumpy Cat", "#F43F5E", ["angry cat slap funny", "spicy cat attitude", "grumpy cat reaction"]),
+                    ]
                 pick = next(
                     (f for f in fallback_pool if f[1].lower() != failed_topic and f[1].lower() not in recent_titles),
                     next((f for f in fallback_pool if f[1].lower() != failed_topic), fallback_pool[0]),
@@ -512,10 +540,11 @@ def coordinate_channel_job(ticket: dict[str, Any]) -> tuple[int, dict[str, Any]]
         matched_cnt = int(scrape_res.get("topic_matched_count", len(scrape_res.get("normal_clips", []))))
         total_got = len(scrape_res.get("normal_clips", []))
         if not manual_spec and not dry_run and total_got > 0 and matched_cnt < max(1, total_got - 1):
-            # Fallback to honest broader title if strict color/niche had too few matches
-            preset["topic"] = "Cat Fail"
+            niche_low = str(ch.get("niche") or "").lower()
+            is_all_animals = ("all animal" in niche_low) or ("animal" in niche_low and "cat" not in niche_low)
+            preset["topic"] = "Animal Fail" if is_all_animals else "Cat Fail"
             preset["topicColor"] = "#00E5FF"
-            title = f"Ranking {preset['keyword1']} Cat Fail Moments"
+            title = f"Ranking {preset['keyword1']} {preset['topic']} Moments"
             brief["title"] = title
             brief["preset"] = preset
 

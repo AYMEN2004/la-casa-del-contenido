@@ -30,7 +30,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from bus import EXIT_QUOTA_PAUSED, StudioBus, detect_quota_error, get_channel_config, load_studio_config
+from bus import EXIT_QUOTA_PAUSED, StudioBus, detect_quota_error, get_channel_config, get_department_agent_id, load_studio_config
 from vision_brain import vision_plan_edits
 
 
@@ -331,6 +331,7 @@ def build_manifest(
                 ordered_inputs,
                 title_str,
                 job_id,
+                channel_slug=channel_cfg["slug"],
                 locked_opener=locked_opener,
                 meeting_directives=meeting_directives,
             )
@@ -481,7 +482,7 @@ def run_editor(
     studio_cfg = load_studio_config()
     ch = get_channel_config(channel_slug)
     bus = StudioBus()
-    agent_id = f"{ch['slug']}-editor"
+    agent_id = get_department_agent_id("editor")
 
     jid = job_id or payload.get("job_id") or f"{ch['slug']}-{date.today().isoformat()}"
     preset = payload["preset"]

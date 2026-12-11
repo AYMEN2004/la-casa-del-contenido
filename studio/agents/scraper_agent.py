@@ -54,6 +54,7 @@ from bus import (
     StudioBus,
     detect_quota_error,
     get_channel_config,
+    get_department_agent_id,
     load_studio_config,
 )
 from vision_brain import vision_review_candidates
@@ -269,6 +270,57 @@ TOPIC_RULES: dict[str, dict[str, Any]] = {
         "must_also_have": ("cat", "kitten", "kitty", "猫", "gato", "chat"),
         "strict_queries": ["cat jump fail real", "funny cat fail caught on camera", "clumsy cat fall"],
     },
+    # --- All-Animals Channel Topics (Channel 2 & multi-niche support!) ---
+    "dog fail": {
+        "keywords": ("fail", "fall", "slip", "jump", "clumsy", "crash", "oops", "chaos", "funny", "derp", "zoomies"),
+        "must_also_have": ("dog", "puppy", "pup", "husky", "golden", "retriever", "corgi", "bulldog", "poodle", "doggo", "canine"),
+        "strict_queries": ["funny dog fail real", "clumsy dog jump fail", "dog funny moments caught on camera"],
+    },
+    "funny dog": {
+        "keywords": ("funny", "hilarious", "drama", "sassy", "talking", "side eye", "guilty", "busted", "zoomies", "chaos", "prank"),
+        "must_also_have": ("dog", "puppy", "pup", "husky", "golden", "retriever", "corgi", "doggo"),
+        "strict_queries": ["funny dog behavior real", "guilty dog caught on camera", "dramatic husky funny"],
+    },
+    "animal fail": {
+        "keywords": ("fail", "fall", "slip", "jump", "clumsy", "crash", "chaos", "funny", "hilarious", "oops", "prank", "caught"),
+        "must_also_have": ("animal", "animals", "pet", "pets", "dog", "puppy", "cat", "kitten", "bird", "duck", "goose", "goat", "horse", "cow", "raccoon", "monkey", "bear", "deer", "squirrel", "panda", "otter", "rabbit", "parrot"),
+        "strict_queries": ["funny animal fails real", "hilarious animals caught on camera", "funny pets chaos"],
+    },
+    "wild animal": {
+        "keywords": ("funny", "crazy", "wild", "caught", "chase", "steal", "reaction", "encounter", "chaos", "fail", "surprise"),
+        "must_also_have": ("animal", "wildlife", "bear", "raccoon", "monkey", "deer", "fox", "squirrel", "otter", "panda", "elephant", "seal", "penguin", "kangaroo", "goose", "duck", "bird", "crow"),
+        "strict_queries": ["funny wild animals caught on camera", "crazy wildlife encounter funny", "funny raccoon bear monkey"],
+    },
+    "raccoon heist": {
+        "keywords": ("steal", "stealing", "sneak", "heist", "busted", "caught", "food", "trash", "funny", "chaos"),
+        "must_also_have": ("raccoon", "raccoons", "trash panda"),
+        "strict_queries": ["sneaky raccoon stealing food", "funny raccoon caught on camera", "raccoon heist funny"],
+    },
+    "clever animal": {
+        "keywords": ("smart", "clever", "genius", "iq", "open", "door", "escape", "trick", "solve", "tool", "learned", "caught"),
+        "must_also_have": ("animal", "pet", "dog", "cat", "bird", "crow", "parrot", "monkey", "raccoon", "otter", "horse", "goat", "dolphin"),
+        "strict_queries": ["smart animals caught on camera", "clever dog parrot crow funny", "genius animal moments"],
+    },
+    "baby animal": {
+        "keywords": ("baby", "tiny", "smol", "cute", "clumsy", "playful", "zoomies", "jump", "fail", "funny"),
+        "must_also_have": ("puppy", "kitten", "duckling", "cub", "panda", "goat", "lamb", "calf", "baby animal", "foal", "otter", "bunny", "rabbit"),
+        "strict_queries": ["funny baby animals clumsy", "playful puppy kitten goat baby animal", "baby animal zoomies funny"],
+    },
+    "bird chaos": {
+        "keywords": ("funny", "chaos", "chase", "steal", "talking", "scream", "angry", "sassy", "attack", "prank", "dance"),
+        "must_also_have": ("bird", "parrot", "cockatoo", "duck", "goose", "seagull", "crow", "owl", "chicken", "rooster", "pigeon", "emu"),
+        "strict_queries": ["funny parrot cockatoo chaos", "angry goose duck chase funny", "seagull stealing food funny"],
+    },
+    "monkey prank": {
+        "keywords": ("steal", "prank", "funny", "chaos", "caught", "snatch", "glasses", "phone", "food", "reaction"),
+        "must_also_have": ("monkey", "chimp", "orangutan", "gorilla", "baboon", "macaque", "ape"),
+        "strict_queries": ["funny monkey stealing caught on camera", "monkey prank tourist funny", "chaotic monkey moments"],
+    },
+    "farm animal": {
+        "keywords": ("funny", "chaos", "jump", "run", "zoomies", "prank", "escape", "chase", "sassy", "fail"),
+        "must_also_have": ("goat", "cow", "horse", "pony", "pig", "sheep", "donkey", "alpaca", "llama", "duck", "chicken", "rooster"),
+        "strict_queries": ["funny goat cow horse chaos", "farm animals funny moments real", "crazy goat jump funny"],
+    },
 }
 
 
@@ -406,10 +458,11 @@ def score_topic_relevance(
     haystack = f"{title} {description} {tag_str} {uploader}".lower()
 
     if not rule:
-        words = [w for w in re.findall(r"[a-z0-9]+", tkey) if len(w) >= 3 and w not in ("cat", "cats", "the", "and")]
+        words = [w for w in re.findall(r"[a-z0-9]+", tkey) if len(w) >= 3 and w not in ("cat", "cats", "animal", "animals", "the", "and")]
+        animal_words = ("cat", "kitten", "kitty", "dog", "puppy", "bird", "duck", "parrot", "monkey", "raccoon", "bear", "horse", "goat", "cow", "panda", "otter", "squirrel", "rabbit", "animal", "pet", "wildlife", "猫", "gato", "chat")
         if not words:
-            has_cat = any(k in haystack for k in ("cat", "kitten", "kitty", "猫", "gato", "chat"))
-            return has_cat, (40.0 if has_cat else 0.0), "general_cat"
+            has_subj = any(k in haystack for k in animal_words)
+            return has_subj, (40.0 if has_subj else 0.0), "general_animal"
         hits = [w for w in words if w in haystack]
         if hits:
             return True, 55.0 + 15.0 * len(hits), f"custom_hit:{','.join(hits)}"
@@ -1021,7 +1074,7 @@ def run_manual_downloads(
     studio_cfg = load_studio_config()
     ch = get_channel_config(channel_slug)
     bus = StudioBus()
-    agent_id = f"{ch['slug']}-scraper"
+    agent_id = get_department_agent_id("scraper")
 
     clean_clips = [str(u).strip() for u in (clip_sources or []) if str(u).strip()]
     clean_hook = str(hook_source or "").strip() or None
@@ -1390,7 +1443,7 @@ def run_scraper(
     studio_cfg = load_studio_config()
     ch = get_channel_config(channel_slug)
     bus = StudioBus()
-    agent_id = f"{ch['slug']}-scraper"
+    agent_id = get_department_agent_id("scraper")
 
     requested_sources = [s.lower() for s in (sources or ch["scraping"].get("sources", list(ALLOWED_PLATFORMS)))]
     for s in requested_sources:
@@ -1624,6 +1677,7 @@ def run_scraper(
                     pending,
                     full_title,
                     f"{job_id}_r{v_round}",
+                    channel_slug=ch["slug"],
                     meeting_directives=meeting_directives,
                 )
             except Exception as exc:
@@ -1734,7 +1788,7 @@ def apply_vision_verdict(manifest_path: Path, verdict_path: Path) -> dict[str, A
     studio_cfg = load_studio_config()
     ch = get_channel_config(state["channel"])
     bus = StudioBus()
-    agent_id = f"{ch['slug']}-scraper"
+    agent_id = get_department_agent_id("scraper")
 
     approved: list[dict[str, Any]] = list(state.get("approved_clips", []))
     approved_uids = {c["clip_uid"] for c in approved}

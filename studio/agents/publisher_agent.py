@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from browser_helper import HumanGateRequired, check_human_gate, connect_channel_browser, find_or_open_tab
-from bus import EXIT_QUOTA_PAUSED, QuotaLimitReached, StudioBus, detect_quota_error, get_channel_config
+from bus import EXIT_QUOTA_PAUSED, QuotaLimitReached, StudioBus, detect_quota_error, get_channel_config, get_department_agent_id
 
 
 def build_caption(title: str, hashtags: list[str]) -> str:
@@ -401,7 +401,7 @@ def run_publisher(
 ) -> tuple[int, dict[str, Any]]:
     ch = get_channel_config(channel_slug)
     bus = StudioBus()
-    agent_id = f"{ch['slug']}-publisher"
+    agent_id = get_department_agent_id("publisher")
 
     if not video_path.exists():
         raise FileNotFoundError(f"Video file not found for publishing: {video_path}")

@@ -34,7 +34,8 @@ export const App: React.FC = () => {
   const [panelOpen, setPanelOpen] = useState(true);
   const [chatOpen, setChatOpen] = useState(true);
 
-  // CEO Dispatch & Meeting Controls (AUTOMATIC untouched + MANUAL mode added!)
+  // CEO Dispatch & Meeting Controls (AUTOMATIC untouched + MANUAL mode + Multi-Channel selector!)
+  const [activeChannelSlug, setActiveChannelSlug] = useState<string>("");
   const [dispatchMode, setDispatchMode] = useState<"auto" | "manual">("auto");
   const [customDirection, setCustomDirection] = useState("");
   const [customHookPath, setCustomHookPath] = useState("");
@@ -51,6 +52,7 @@ export const App: React.FC = () => {
 
   const [busyCmd, setBusyCmd] = useState(false);
   const [cmdToast, setCmdToast] = useState<string | null>(null);
+  const [videoChannelFilter, setVideoChannelFilter] = useState<string>("all");
   const [selectedVideoUrl, setSelectedVideoUrl] = useState<string | null>(null);
   const [videoBusyPath, setVideoBusyPath] = useState<string | null>(null);
   const [videoToast, setVideoToast] = useState<string | null>(null);
@@ -396,8 +398,47 @@ export const App: React.FC = () => {
     sceneRef.current?.setCameraPreset(preset);
   };
 
-  const primaryChannel = snapshot?.channels?.[0];
+  const channelsList = useMemo(() => snapshot?.channels ?? [], [snapshot?.channels]);
+  const primaryChannel = channelsList[0];
   const primarySlug = primaryChannel?.slug || "channel1";
+  const selectedChannelSlug = useMemo(
+    () =>
+      activeChannelSlug && channelsList.some((c) => c.slug === activeChannelSlug)
+        ? activeChannelSlug
+        : primarySlug,
+    [activeChannelSlug, channelsList, primarySlug]
+  );
+  const selectedChannel = useMemo(
+    () => channelsList.find((c) => c.slug === selectedChannelSlug) ?? primaryChannel,
+    [channelsList, selectedChannelSlug, primaryChannel]
+  );
+  const selectChannel = (slug: string) => {
+    setActiveChannelSlug(slug);
+    setManualChannel(slug);
+  };
+  const channelNameBySlug = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of channelsList) map.set(c.slug, c.display_name);
+    return map;
+  }, [channelsList]);
+  const filteredVideos = useMemo(() => {
+    const all = snapshot?.videos ?? [];
+    if (videoChannelFilter === "all") return all;
+    return all.filter((v) => {
+      const slug = v.channel || (v.rel_path.includes("/") ? v.rel_path.split("/")[0] : primarySlug);
+      return slug === videoChannelFilter;
+    });
+  }, [snapshot?.videos, videoChannelFilter, primarySlug]);
+
+  useEffect(() => {
+    if (filteredVideos.length === 0) {
+      setSelectedVideoUrl(null);
+      return;
+    }
+    setSelectedVideoUrl((prev) =>
+      prev && filteredVideos.some((v) => v.url === prev) ? prev : filteredVideos[0].url
+    );
+  }, [filteredVideos]);
 
   const revealVideo = async (v: VideoAsset) => {
     setVideoBusyPath(v.rel_path);
@@ -465,12 +506,13 @@ export const App: React.FC = () => {
   const triggerMeeting = async (opts: { auto_produce: boolean; dry_run?: boolean }) => {
     setBusyCmd(true);
     setCmdToast(null);
+    const chLabel = selectedChannel?.display_name || selectedChannelSlug;
     try {
       const res = await fetch(`${API_BASE}/api/meeting/start`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          channel: primarySlug,
+          channel: selectedChannelSlug,
           agenda: customDirection.trim() || null,
           use_flow: false,
           auto_produce: opts.auto_produce,
@@ -486,8 +528,8 @@ export const App: React.FC = () => {
         applyCamera("meeting");
         setCmdToast(
           opts.auto_produce
-            ? "Crew summoned to Meeting Room -> Production next!"
-            : "All 7 agents heading to the Meeting Room..."
+            ? `Crew summoned for ${chLabel} -> Production next!`
+            : `All 7 agents heading to the Meeting Room for ${chLabel}...`
         );
       }
     } catch (err) {
@@ -500,12 +542,13 @@ export const App: React.FC = () => {
   const triggerCeoRun = async (opts: { skip_publish?: boolean }) => {
     setBusyCmd(true);
     setCmdToast(null);
+    const chLabel = selectedChannel?.display_name || selectedChannelSlug;
     try {
       const res = await fetch(`${API_BASE}/api/ceo/run`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          channel: primarySlug,
+          channel: selectedChannelSlug,
           direction: customDirection.trim() || null,
           custom_hook_path: customHookPath.trim() || null,
           dry_run: false,
@@ -522,8 +565,8 @@ export const App: React.FC = () => {
       } else {
         setCmdToast(
           opts.skip_publish
-            ? "Professor dispatched Semi Production (render only — no upload)!"
-            : "Professor dispatched Full Production (Draft)!"
+            ? `Professor dispatched Semi Production for ${chLabel} (render only)!`
+            : `Professor dispatched Full Production (Draft) for ${chLabel}!`
         );
       }
     } catch (err) {
@@ -763,6 +806,7 @@ export const App: React.FC = () => {
     mode?: SchedulerMode;
     run_time?: string;
     with_meeting?: boolean;
+    channels?: string[];
     kill_switch?: boolean;
   }) => {
     setSchedBusy(true);
@@ -815,16 +859,29 @@ export const App: React.FC = () => {
     }
   };
 
+  const toggleSchedulerChannel = (slug: string) => {
+    const cur = schedSnap?.config.channels ?? [primarySlug];
+    const exists = cur.includes(slug);
+    const next = exists ? cur.filter((s) => s !== slug) : [...cur, slug];
+    if (next.length === 0) {
+      setSchedToast("Keep at least 1 channel selected for Daily Automation.");
+      return;
+    }
+    updateScheduler({ channels: next });
+  };
+
   const triggerResume = async () => {
     if (!pausedJob) return;
     setBusyCmd(true);
+    const resumeSlug =
+      channelsList.find((c) => c.channel_id === pausedJob.channel_id)?.slug || selectedChannelSlug;
     try {
       const res = await fetch(`${API_BASE}/api/ceo/resume`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           job_id: pausedJob.job_id,
-          channel: primarySlug,
+          channel: resumeSlug,
           dry_run: pausedJob.job_id.includes("-dry"),
           live: false,
         }),
@@ -936,7 +993,7 @@ export const App: React.FC = () => {
               ["overview", "CAMPUS"],
               ["professor", "PROFESSOR"],
               ["meeting", "MEETING"],
-              ["channel1", "LONA"],
+              ["channel1", "STUDIO"],
               ["flow", "AI LAB"],
               ["rd", "R&D"],
               ["lounge", "LOUNGE"],
@@ -1277,6 +1334,28 @@ export const App: React.FC = () => {
 
                 <div className="control-box">
                   <div className="section-hdr">DISPATCH</div>
+                  {channelsList.length > 1 ? (
+                    <div className="channel-switcher">
+                      <div className="field-label">Active Channel (Shared Crew)</div>
+                      <div className="channel-pill-row">
+                        {channelsList.map((c) => {
+                          const isSelected = c.slug === selectedChannelSlug;
+                          return (
+                            <button
+                              key={c.slug}
+                              type="button"
+                              className={`channel-pill ${isSelected ? "active" : ""}`}
+                              onClick={() => selectChannel(c.slug)}
+                              title={`${c.display_name} (${c.handle}) — ${c.niche}`}
+                            >
+                              <span className="channel-pill-name">{c.display_name}</span>
+                              <span className="channel-pill-sub">{c.handle}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
                   <div className="dispatch-tabs">
                     <button
                       type="button"
@@ -1356,8 +1435,8 @@ export const App: React.FC = () => {
                       <div className="field-label">Channel</div>
                       <select
                         className="px-select"
-                        value={manualChannel || primarySlug}
-                        onChange={(e) => setManualChannel(e.target.value)}
+                        value={manualChannel || selectedChannelSlug}
+                        onChange={(e) => selectChannel(e.target.value)}
                       >
                         {(snapshot?.channels && snapshot.channels.length > 0
                           ? snapshot.channels
@@ -1586,17 +1665,46 @@ export const App: React.FC = () => {
                         />
                         Include Berlin Strategy Meeting
                       </label>
+                      {channelsList.length > 1 ? (
+                        <div>
+                          <div className="field-label" style={{ marginBottom: 4 }}>
+                            Channels in Daily Queue (Sequential)
+                          </div>
+                          <div className="compact-pill-row">
+                            {channelsList.map((c) => {
+                              const enabled = (schedSnap?.config.channels ?? [primarySlug]).includes(c.slug);
+                              return (
+                                <button
+                                  key={c.slug}
+                                  type="button"
+                                  disabled={schedBusy}
+                                  className={`compact-pill ${enabled ? "sched-on" : ""}`}
+                                  onClick={() => toggleSchedulerChannel(c.slug)}
+                                  title={
+                                    enabled
+                                      ? `Included in sequential daily queue (${c.display_name})`
+                                      : `Click to add ${c.display_name} to daily queue`
+                                  }
+                                >
+                                  {enabled ? "✓ " : "+ "}
+                                  {c.display_name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : null}
                     </>
                   ) : null}
 
                   <div style={{ fontSize: 10, color: "#94a3b8", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <span>
                       {schedSnap?.active_run
-                        ? `Running: ${schedSnap.active_run.channel}`
+                        ? `Running: ${channelNameBySlug.get(schedSnap.active_run.channel) || schedSnap.active_run.channel}`
                         : schedSnap?.next_run_label
                         ? schedSnap.next_run_label
-                        : schedSnap?.done_today?.[primarySlug]
-                        ? `Today (${schedSnap.today}): Done ✅`
+                        : (schedSnap?.config.channels ?? [primarySlug]).every((s) => Boolean(schedSnap?.done_today?.[s]))
+                        ? `Today (${schedSnap?.today}): Done ✅`
                         : schedSnap?.config.mode === "manual_only"
                         ? "Auto-schedule paused"
                         : `Today: Waiting for ${schedSnap?.config.run_time}`}
@@ -1632,6 +1740,20 @@ export const App: React.FC = () => {
                   <div style={{ fontSize: 11, color: "#f8fafc", fontWeight: 600 }}>
                     {meeting?.topic || meeting?.approved_title || "No meeting held yet"}
                   </div>
+                  {channelsList.length > 1 ? (
+                    <div className="compact-pill-row" style={{ marginTop: 4 }}>
+                      {channelsList.map((c) => (
+                        <button
+                          key={c.slug}
+                          type="button"
+                          className={`compact-pill ${c.slug === selectedChannelSlug ? "active" : ""}`}
+                          onClick={() => selectChannel(c.slug)}
+                        >
+                          {c.display_name}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                   <div className="btn-row" style={{ marginTop: 4 }}>
                     <button
                       className="px-btn cyan"
@@ -2064,6 +2186,33 @@ export const App: React.FC = () => {
             {activeTab === "videos" ? (
               <>
                 <div className="section-hdr">RENDERED SHORTS</div>
+                {channelsList.length > 1 ? (
+                  <div className="compact-pill-row">
+                    <button
+                      type="button"
+                      className={`compact-pill ${videoChannelFilter === "all" ? "active" : ""}`}
+                      onClick={() => setVideoChannelFilter("all")}
+                    >
+                      ALL ({(snapshot?.videos ?? []).length})
+                    </button>
+                    {channelsList.map((c) => {
+                      const cnt = (snapshot?.videos ?? []).filter((v) => {
+                        const slug = v.channel || (v.rel_path.includes("/") ? v.rel_path.split("/")[0] : primarySlug);
+                        return slug === c.slug;
+                      }).length;
+                      return (
+                        <button
+                          key={c.slug}
+                          type="button"
+                          className={`compact-pill ${videoChannelFilter === c.slug ? "active" : ""}`}
+                          onClick={() => setVideoChannelFilter(c.slug)}
+                        >
+                          {c.display_name} ({cnt})
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
                 {videoToast ? (
                   <div className="rd-status-pill info" style={{ fontSize: 10, wordBreak: "break-word" }}>
                     {videoToast}
@@ -2078,57 +2227,68 @@ export const App: React.FC = () => {
                     playsInline
                   />
                 ) : (
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>No rendered MP4 files yet.</div>
-                )}
-                {(snapshot?.videos ?? []).map((v) => (
-                  <div
-                    key={v.rel_path}
-                    className={`video-item ${selectedVideoUrl === v.url ? "selected" : ""}`}
-                  >
-                    <button
-                      type="button"
-                      className="video-item-main"
-                      onClick={() => setSelectedVideoUrl(v.url)}
-                    >
-                      <div className="video-item-name" title={v.name}>
-                        {v.name}
-                      </div>
-                      <div className="video-item-meta">{v.size_mb} MB • 1080×1920</div>
-                    </button>
-                    <div className="video-item-actions">
-                      <button
-                        type="button"
-                        className="video-icon-btn"
-                        title="Open file location"
-                        aria-label={`Open file location for ${v.name}`}
-                        disabled={videoBusyPath === v.rel_path}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          revealVideo(v);
-                        }}
-                      >
-                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M1.5 3.5h4.5l1.5 1.5h7v7.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z" />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        className="video-icon-btn danger"
-                        title="Delete video"
-                        aria-label={`Delete ${v.name}`}
-                        disabled={videoBusyPath === v.rel_path}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteVideo(v);
-                        }}
-                      >
-                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M2.5 4h11M5.5 4V2.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V4M12.5 4l-.7 9a1 1 0 0 1-1 .9H5.2a1 1 0 0 1-1-.9L3.5 4M6.5 7v4M9.5 7v4" />
-                        </svg>
-                      </button>
-                    </div>
+                  <div style={{ fontSize: 11, color: "#94a3b8" }}>
+                    {videoChannelFilter === "all"
+                      ? "No rendered MP4 files yet."
+                      : `No rendered Shorts for ${channelNameBySlug.get(videoChannelFilter) || videoChannelFilter} yet.`}
                   </div>
-                ))}
+                )}
+                {filteredVideos.map((v) => {
+                  const vidSlug = v.channel || (v.rel_path.includes("/") ? v.rel_path.split("/")[0] : primarySlug);
+                  const vidChName = channelNameBySlug.get(vidSlug);
+                  return (
+                    <div
+                      key={v.rel_path}
+                      className={`video-item ${selectedVideoUrl === v.url ? "selected" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        className="video-item-main"
+                        onClick={() => setSelectedVideoUrl(v.url)}
+                      >
+                        <div className="video-item-name" title={v.name}>
+                          {v.name}
+                        </div>
+                        <div className="video-item-meta">
+                          {channelsList.length > 1 && vidChName ? `${vidChName} • ` : ""}
+                          {v.size_mb} MB • 1080×1920
+                        </div>
+                      </button>
+                      <div className="video-item-actions">
+                        <button
+                          type="button"
+                          className="video-icon-btn"
+                          title="Open file location"
+                          aria-label={`Open file location for ${v.name}`}
+                          disabled={videoBusyPath === v.rel_path}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            revealVideo(v);
+                          }}
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M1.5 3.5h4.5l1.5 1.5h7v7.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          className="video-icon-btn danger"
+                          title="Delete video"
+                          aria-label={`Delete ${v.name}`}
+                          disabled={videoBusyPath === v.rel_path}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteVideo(v);
+                          }}
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M2.5 4h11M5.5 4V2.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V4M12.5 4l-.7 9a1 1 0 0 1-1 .9H5.2a1 1 0 0 1-1-.9L3.5 4M6.5 7v4M9.5 7v4" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </>
             ) : null}
           </div>

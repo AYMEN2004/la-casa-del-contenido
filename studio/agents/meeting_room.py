@@ -32,14 +32,13 @@ from pathlib import Path
 from typing import Any
 
 from advisor_agent import VIDIQ_RESEARCH_PATH, build_creative_brief, run_content_creator_seo_check
-from bus import DB_PATH, STATE_DIR, StudioBus, get_channel_config, get_default_channel_slug, load_studio_config
+from bus import DB_PATH, STATE_DIR, StudioBus, get_channel_config, get_default_channel_slug, get_department_agent_id, load_studio_config
 from vision_brain import berlin_plan_strategy_meeting
 
 MEETINGS_STATE_DIR = STATE_DIR / "meetings"
 MEETING_EVENT_URL = "http://127.0.0.1:8787/api/meeting/event"
 
 def get_meeting_seats(channel_slug: str | None = None, channel_id: str = "channel-01") -> dict[str, dict[str, str]]:
-    slug = channel_slug or get_default_channel_slug()
     return {
         "ceo": {
             "seat": "meeting_1",
@@ -65,7 +64,7 @@ def get_meeting_seats(channel_slug: str | None = None, channel_id: str = "channe
             "home_station": "flow_studio",
             "accent": "#06b6d4",
         },
-        f"{slug}-scraper": {
+        get_department_agent_id("scraper"): {
             "seat": "meeting_4",
             "name": "Rio",
             "role": "scraper",
@@ -73,7 +72,7 @@ def get_meeting_seats(channel_slug: str | None = None, channel_id: str = "channe
             "home_station": "scout_terminal",
             "accent": "#38bdf8",
         },
-        f"{slug}-editor": {
+        get_department_agent_id("editor"): {
             "seat": "meeting_5",
             "name": "Denver",
             "role": "editor",
@@ -81,7 +80,7 @@ def get_meeting_seats(channel_slug: str | None = None, channel_id: str = "channe
             "home_station": "edit_bay",
             "accent": "#a855f7",
         },
-        f"{slug}-publisher": {
+        get_department_agent_id("publisher"): {
             "seat": "meeting_6",
             "name": "Helsinki",
             "role": "publisher",
@@ -139,8 +138,9 @@ def _inspect_real_status(bus: StudioBus, ch: dict[str, Any]) -> dict[str, Any]:
     snap = bus.get_snapshot()
     jobs = snap.get("recent_jobs", [])
     uploads = snap.get("recent_uploads", [])
-    last_job = jobs[0] if jobs else None
-    past_titles = [str(j.get("title") or "").strip() for j in jobs if j.get("title")]
+    ch_jobs = [j for j in jobs if j.get("channel_id") == ch.get("channel_id")]
+    last_job = ch_jobs[0] if ch_jobs else (jobs[0] if jobs else None)
+    past_titles = [str(j.get("title") or "").strip() for j in ch_jobs if j.get("title")]
 
     recent_rejections: list[str] = []
     try:
@@ -195,6 +195,8 @@ def _build_strategy_brief(
         sp = berlin_plan_strategy_meeting(
             ch["display_name"],
             ch["handle"],
+            channel_slug=ch["slug"],
+            channel_niche=ch.get("niche"),
             agenda=agenda,
             past_titles=real["past_titles"],
             recent_rejections=real["recent_rejections"],
@@ -302,10 +304,10 @@ def _build_real_war_room_turns(
     return [
         {"speaker_id": "ceo", "text": prof_open},
         {"speaker_id": "content-advisor", "text": berlin_pitch},
-        {"speaker_id": f"{slug}-scraper", "text": rio_plan},
-        {"speaker_id": f"{slug}-editor", "text": denver_plan},
+        {"speaker_id": get_department_agent_id("scraper"), "text": rio_plan},
+        {"speaker_id": get_department_agent_id("editor"), "text": denver_plan},
         {"speaker_id": "shared-flow-agent", "text": nairobi_status},
-        {"speaker_id": f"{slug}-publisher", "text": helsinki_plan},
+        {"speaker_id": get_department_agent_id("publisher"), "text": helsinki_plan},
         {"speaker_id": "systems-engineer", "text": palermo_note},
         {"speaker_id": "ceo", "text": prof_close},
     ]
