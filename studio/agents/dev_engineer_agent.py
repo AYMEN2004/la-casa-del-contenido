@@ -612,8 +612,70 @@ def _verify_worktree(wt_path: Path, changed_files: list[str]) -> dict[str, Any]:
             if created_junction and wt_nm.exists():
                 subprocess.run(["cmd", "/c", "rmdir", str(wt_nm)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
 
+    # 3. Safe Isolated Sandbox Experiment Runner (`studio/experiments/**/benchmark*.py` or `run_experiment.py`)
+    exp_scripts = [
+        wt_path / f
+        for f in changed_files
+        if f.replace("\\", "/").startswith("studio/experiments/")
+        and f.endswith(".py")
+        and (Path(f).name.startswith("benchmark") or Path(f).name == "run_experiment.py")
+        and (wt_path / f).exists()
+    ]
+    experiment_report = ""
+    if exp_scripts and all(c["ok"] for c in checks):
+        script = exp_scripts[0]
+        _emit("working", f"Running sandbox experiment '{script.name}' (isolated from live studio)...", progress=0.86)
+        env = os.environ.copy()
+        env["STUDIO_LIVE_REMOTION_DIR"] = str(STUDIO_DIR / "remotion-engine")
+        env["STUDIO_LIVE_OUTPUT_DIR"] = str(STUDIO_DIR / "output")
+        env["PYTHONIOENCODING"] = "utf-8"
+        try:
+            ep = subprocess.run(
+                [sys.executable, str(script)],
+                cwd=str(script.parent),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=360,
+            )
+            exp_out = ((ep.stdout or "") + "\n" + (ep.stderr or "")).strip()
+            checks.append(
+                {
+                    "name": f"experiment: {script.name}",
+                    "ok": ep.returncode == 0,
+                    "detail": exp_out[-600:] if exp_out else f"exit={ep.returncode}",
+                }
+            )
+            # Capture generated markdown scorecard/report from the experiment folder if written!
+            for rname in ("REPORT.md", "README.md", "scorecard.md"):
+                rf = script.parent / rname
+                if rf.exists():
+                    experiment_report = rf.read_text(encoding="utf-8", errors="replace").strip()
+                    break
+            if not experiment_report and exp_out:
+                experiment_report = exp_out[-3500:]
+            if experiment_report:
+                LOGS_DIR.mkdir(parents=True, exist_ok=True)
+                (LOGS_DIR / f"rd-experiment-{wt_path.name}.md").write_text(experiment_report, encoding="utf-8")
+        except subprocess.TimeoutExpired:
+            checks.append({"name": f"experiment: {script.name}", "ok": False, "detail": "Experiment timed out after 360s"})
+        except Exception as exc:
+            checks.append({"name": f"experiment: {script.name}", "ok": False, "detail": str(exc)[:300]})
+        finally:
+            # Remove heavy temp folders (node_modules, .mp4 outputs) inside sandbox experiment before git commit
+            for heavy in ("node_modules", "out", "tmp", "dist", ".hyperframes"):
+                hp = script.parent / heavy
+                if hp.exists() and hp.is_dir():
+                    shutil.rmtree(hp, ignore_errors=True)
+            for mp4 in script.parent.rglob("*.mp4"):
+                mp4.unlink(missing_ok=True)
+
     all_ok = all(c["ok"] for c in checks) if checks else bool(changed_files)
-    return {"ok": all_ok, "checks": checks}
+    result: dict[str, Any] = {"ok": all_ok, "checks": checks}
+    if experiment_report:
+        result["experiment_report"] = experiment_report[:5000]
+        result["report_file"] = str(LOGS_DIR / f"rd-experiment-{wt_path.name}.md")
+    return result
 
 
 def prototype_proposal(proposal_id: str) -> dict[str, Any]:
@@ -659,7 +721,7 @@ def prototype_proposal(proposal_id: str) -> dict[str, Any]:
                 f"- Suggested files: {json.dumps(prop.get('target_files') or [])}\n\n"
                 "HARD SECURITY & HEADLESS EXECUTION RULES:\n"
                 "- Use ONLY file-reading and file-editing tools (`read_file`, `edit_file`, `write_file`).\n"
-                "- DO NOT run ANY terminal/shell commands (`run_command`, `python`, `git`, `npm`, etc.) — headless mode denies shell commands, and our automated verification harness will run `py_compile`, `tsc && vite build`, `git diff`, and `git commit` immediately after you finish editing!\n"
+                "- DO NOT run ANY terminal/shell commands (`run_command`, `python`, `git`, `npm`, etc.) — headless mode denies shell commands, and our automated verification harness will run `py_compile`, `tsc && vite build`, any `studio/experiments/**/benchmark*.py` experiment script (with `STUDIO_LIVE_REMOTION_DIR` env var pointing read-only to existing Remotion engine + node_modules), `git diff`, and `git commit` immediately after you finish editing!\n"
                 "- Edit ONLY files inside this worktree directory.\n"
                 "- NEVER touch `.env`, `channels.json`, `private_chats/`, `profiles/`, or run `git push`.\n"
                 "- Keep changes surgical, portable (zero hardcoded user paths), and preserve existing functionality.\n"
@@ -667,7 +729,7 @@ def prototype_proposal(proposal_id: str) -> dict[str, Any]:
             )
             ok_cli, cli_out = _run_sandbox_coding_cli(wt_path, build_prompt, timeout_sec=240)
 
-            st_out = subprocess.check_output(["git", "status", "--porcelain"], cwd=str(wt_path), text=True, timeout=15)
+            st_out = subprocess.check_output(["git", "status", "--porcelain", "-uall"], cwd=str(wt_path), text=True, timeout=15)
             changed_files = [ln[3:].strip().split(" -> ")[-1] for ln in st_out.splitlines() if len(ln) > 3]
 
             _emit("working", f"Verifying {len(changed_files)} changed file(s) in sandbox...", progress=0.8)
