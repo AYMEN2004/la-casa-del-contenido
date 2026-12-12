@@ -29,6 +29,7 @@ from browser_helper import (
     keep_channel_browser_open,
 )
 from bus import EXIT_QUOTA_PAUSED, QuotaLimitReached, StudioBus, detect_quota_error, get_channel_config, get_department_agent_id
+from social_api import has_api_connection, upload_youtube_video
 
 
 def build_caption(title: str, hashtags: list[str]) -> str:
@@ -400,8 +401,12 @@ def run_publisher(
     title: str,
     *,
     caption_override: str | None = None,
+    hashtags_override: list[str] | None = None,
     platforms: list[str] | None = None,
     draft_mode: bool | None = None,
+    privacy: str | None = None,
+    publish_at: str | None = None,
+    api_only: bool = False,
     dry_run: bool = False,
     expected_sha256: str | None = None,
 ) -> tuple[int, dict[str, Any]]:
@@ -425,9 +430,11 @@ def run_publisher(
             return 1, {"ok": False, "error": msg, "expected_sha256": expected_sha256, "actual_sha256": actual}
 
     pub_cfg = ch["publishing"]
-    targets = platforms or pub_cfg.get("platforms", ["youtube", "tiktok", "instagram", "facebook"])
+    targets = [str(p).strip().lower() for p in (platforms or pub_cfg.get("platforms", ["youtube", "tiktok", "instagram", "facebook"])) if str(p).strip()]
     is_draft = pub_cfg.get("draft_mode", True) if draft_mode is None else draft_mode
-    caption = caption_override or build_caption(title, pub_cfg.get("hashtags", ["#cats", "#shorts"]))
+    resolved_privacy = (privacy or ("private" if is_draft else "public")).strip().lower()
+    hashtags = hashtags_override or pub_cfg.get("hashtags", ["#shorts", "#viral"])
+    caption = caption_override or build_caption(title, hashtags)
 
     if dry_run:
         bus.emit(
@@ -451,42 +458,134 @@ def run_publisher(
         }
 
     results: list[dict[str, Any]] = []
-    with connect_channel_browser(ch) as browser:
-        for i, plat in enumerate(targets):
-            bus.emit(agent_id, ch["channel_id"], "publisher", "upload_tower", "working", f"Uploading to {plat.upper()} ({'draft' if is_draft else 'live'})...", progress=i / max(1, len(targets)))
-            try:
-                if plat == "youtube":
-                    r = publish_youtube(browser, video_path, title, caption, draft_mode=is_draft)
-                elif plat == "tiktok":
-                    r = publish_tiktok(browser, video_path, caption, draft_mode=is_draft)
-                elif plat == "instagram":
-                    r = publish_instagram(browser, video_path, caption, draft_mode=is_draft)
-                elif plat == "facebook":
-                    r = publish_facebook(browser, video_path, caption, draft_mode=is_draft)
-                else:
-                    r = {"ok": False, "platform": plat, "error": f"Unknown platform {plat}"}
+    api_targets = [p for p in targets if has_api_connection(ch["slug"], p)]
+    browser_targets = [p for p in targets if p not in api_targets]
+    total_steps = max(1, len(targets))
+    done_steps = 0
 
-                bus.record_upload(job_id, ch["channel_id"], plat, "ok" if r.get("ok") else "error", r.get("mode", ""), post_url=r.get("post_url"), error=r.get("error"))
-                results.append(r)
-            except QuotaLimitReached as exc:
-                bus.record_upload(job_id, ch["channel_id"], plat, "paused_quota", "paused", error=str(exc))
+    # PHASE 1: Zero-Chrome Direct Python API Uploads (NEVER launches Chrome!)
+    for plat in api_targets:
+        base_prog = done_steps / total_steps
+        bus.emit(
+            agent_id,
+            ch["channel_id"],
+            "publisher",
+            "upload_tower",
+            "working",
+            f"Uploading to {plat.upper()} via Direct API (0 Chrome)...",
+            progress=base_prog,
+        )
+        try:
+            if plat == "youtube":
+                def _yt_prog(frac: float, msg: str) -> None:
+                    bus.emit(
+                        agent_id,
+                        ch["channel_id"],
+                        "publisher",
+                        "upload_tower",
+                        "working",
+                        msg,
+                        progress=min(0.99, (done_steps + frac) / total_steps),
+                    )
+
+                r = upload_youtube_video(
+                    ch["slug"],
+                    video_path,
+                    title,
+                    caption,
+                    hashtags=hashtags,
+                    privacy=resolved_privacy,
+                    publish_at=publish_at,
+                    progress_cb=_yt_prog,
+                )
+            else:
+                r = {"ok": False, "platform": plat, "error": f"Direct API uploader for '{plat}' not enabled yet."}
+
+            bus.record_upload(
+                job_id,
+                ch["channel_id"],
+                plat,
+                "ok" if r.get("ok") else "error",
+                r.get("mode", "api"),
+                post_url=r.get("post_url"),
+                error=r.get("error"),
+            )
+            results.append(r)
+        except QuotaLimitReached as exc:
+            bus.record_upload(job_id, ch["channel_id"], plat, "paused_quota", "paused", error=str(exc))
+            bus.emit(agent_id, ch["channel_id"], "publisher", "upload_tower", "paused_quota", str(exc))
+            return EXIT_QUOTA_PAUSED, {"ok": False, "paused_quota": True, "platform": plat, "error": str(exc), "results": results}
+        except Exception as exc:
+            if detect_quota_error(str(exc)):
                 bus.emit(agent_id, ch["channel_id"], "publisher", "upload_tower", "paused_quota", str(exc))
                 return EXIT_QUOTA_PAUSED, {"ok": False, "paused_quota": True, "platform": plat, "error": str(exc), "results": results}
-            except HumanGateRequired as exc:
-                keep_channel_browser_open(ch)
-                bus.record_upload(job_id, ch["channel_id"], plat, "needs_human", "blocked", post_url=exc.url, error=str(exc))
-                bus.emit(agent_id, ch["channel_id"], "publisher", "upload_tower", "blocked", str(exc), progress=i / max(1, len(targets)), needs_human=True)
-                results.append({"ok": False, "platform": plat, "needs_human": True, "error": str(exc)})
-            except Exception as exc:
-                if detect_quota_error(str(exc)):
+            bus.record_upload(job_id, ch["channel_id"], plat, "error", "api_failed", error=str(exc))
+            results.append({"ok": False, "platform": plat, "backend": "api", "error": str(exc)})
+        done_steps += 1
+
+    # PHASE 2: Automatic Chrome Fallback ONLY for platforms not yet connected via API
+    if browser_targets and api_only:
+        for plat in browser_targets:
+            msg = f"{plat.upper()} API is not connected yet for {ch['display_name']} (connect it in PUB tab, or disable API-only mode)."
+            bus.record_upload(job_id, ch["channel_id"], plat, "error", "api_not_connected", error=msg)
+            results.append({"ok": False, "platform": plat, "error": msg})
+    elif browser_targets:
+        with connect_channel_browser(ch) as browser:
+            for plat in browser_targets:
+                bus.emit(
+                    agent_id,
+                    ch["channel_id"],
+                    "publisher",
+                    "upload_tower",
+                    "working",
+                    f"Uploading to {plat.upper()} ({'draft' if is_draft else 'live'})...",
+                    progress=done_steps / total_steps,
+                )
+                try:
+                    if plat == "youtube":
+                        r = publish_youtube(browser, video_path, title, caption, draft_mode=is_draft)
+                    elif plat == "tiktok":
+                        r = publish_tiktok(browser, video_path, caption, draft_mode=is_draft)
+                    elif plat == "instagram":
+                        r = publish_instagram(browser, video_path, caption, draft_mode=is_draft)
+                    elif plat == "facebook":
+                        r = publish_facebook(browser, video_path, caption, draft_mode=is_draft)
+                    else:
+                        r = {"ok": False, "platform": plat, "error": f"Unknown platform {plat}"}
+
+                    bus.record_upload(job_id, ch["channel_id"], plat, "ok" if r.get("ok") else "error", r.get("mode", ""), post_url=r.get("post_url"), error=r.get("error"))
+                    results.append(r)
+                except QuotaLimitReached as exc:
+                    bus.record_upload(job_id, ch["channel_id"], plat, "paused_quota", "paused", error=str(exc))
                     bus.emit(agent_id, ch["channel_id"], "publisher", "upload_tower", "paused_quota", str(exc))
                     return EXIT_QUOTA_PAUSED, {"ok": False, "paused_quota": True, "platform": plat, "error": str(exc), "results": results}
-                bus.record_upload(job_id, ch["channel_id"], plat, "error", "failed", error=str(exc))
-                results.append({"ok": False, "platform": plat, "error": str(exc)})
+                except HumanGateRequired as exc:
+                    keep_channel_browser_open(ch)
+                    bus.record_upload(job_id, ch["channel_id"], plat, "needs_human", "blocked", post_url=exc.url, error=str(exc))
+                    bus.emit(agent_id, ch["channel_id"], "publisher", "upload_tower", "blocked", str(exc), progress=done_steps / total_steps, needs_human=True)
+                    results.append({"ok": False, "platform": plat, "needs_human": True, "error": str(exc)})
+                except Exception as exc:
+                    if detect_quota_error(str(exc)):
+                        bus.emit(agent_id, ch["channel_id"], "publisher", "upload_tower", "paused_quota", str(exc))
+                        return EXIT_QUOTA_PAUSED, {"ok": False, "paused_quota": True, "platform": plat, "error": str(exc), "results": results}
+                    bus.record_upload(job_id, ch["channel_id"], plat, "error", "failed", error=str(exc))
+                    results.append({"ok": False, "platform": plat, "error": str(exc)})
+                done_steps += 1
 
-    all_ok = all(r.get("ok") for r in results)
+    all_ok = all(r.get("ok") for r in results) and len(results) > 0
     any_human = any(r.get("needs_human") for r in results)
-    bus.emit(agent_id, ch["channel_id"], "publisher", "upload_tower", "done" if all_ok else ("blocked" if any_human else "warning"), f"Published {sum(1 for r in results if r.get('ok'))}/{len(results)} platforms", progress=1.0, needs_human=any_human)
+    api_count = sum(1 for r in results if r.get("ok") and r.get("backend"))
+    suffix = f" ({api_count} via 0-Chrome API)" if api_count else ""
+    bus.emit(
+        agent_id,
+        ch["channel_id"],
+        "publisher",
+        "upload_tower",
+        "done" if all_ok else ("blocked" if any_human else "warning"),
+        f"Published {sum(1 for r in results if r.get('ok'))}/{len(results)} platforms{suffix}",
+        progress=1.0,
+        needs_human=any_human,
+    )
     return (0 if all_ok else 1), {"ok": all_ok, "job_id": job_id, "draft_mode": is_draft, "results": results}
 
 
@@ -506,8 +605,12 @@ def main() -> int:
         Path(t["video_path"]),
         t["title"],
         caption_override=t.get("caption"),
+        hashtags_override=t.get("hashtags"),
         platforms=t.get("platforms"),
         draft_mode=bool(t.get("draft_mode", True)),
+        privacy=t.get("privacy"),
+        publish_at=t.get("publish_at"),
+        api_only=bool(t.get("api_only", False)),
         dry_run=bool(t.get("dry_run", args.dry_run)),
         expected_sha256=t.get("expected_sha256"),
     )

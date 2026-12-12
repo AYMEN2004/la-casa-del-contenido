@@ -164,6 +164,56 @@ export interface StudioSnapshot {
   videos: VideoAsset[];
   meeting?: MeetingState;
   scheduler?: SchedulerSnapshot;
+  publish_hub?: PublishHubSnapshot;
+}
+
+export interface PublishChannelConnection {
+  connected: boolean;
+  account_name?: string | null;
+  account_handle?: string | null;
+  account_id?: string | null;
+  subscribers?: number | null;
+  connected_at?: string | null;
+  mode?: string;
+  stage?: string;
+}
+
+export interface PublishHubSnapshot {
+  ok: boolean;
+  apps: {
+    youtube: {
+      configured: boolean;
+      client_id_masked: string;
+      redirect_uri: string;
+      stage: string;
+    };
+    meta: {
+      configured: boolean;
+      app_id_masked: string;
+      redirect_uri: string;
+      stage: string;
+    };
+    tiktok: {
+      configured: boolean;
+      client_key_masked: string;
+      redirect_uri: string;
+      stage: string;
+    };
+  };
+  channels: Array<{
+    channel_id: string;
+    slug: string;
+    display_name: string;
+    handle: string;
+    niche: string;
+    hashtags: string[];
+    connections: {
+      youtube: PublishChannelConnection;
+      instagram: PublishChannelConnection;
+      facebook: PublishChannelConnection;
+      tiktok: PublishChannelConnection;
+    };
+  }>;
 }
 
 export interface ProjectedLabel {

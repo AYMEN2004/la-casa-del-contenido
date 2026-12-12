@@ -23,9 +23,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -58,6 +58,14 @@ from scheduler import (  # noqa: E402
     run_scheduled_channel,
     save_scheduler_config,
     stop_active_scheduled_run,
+)
+from publisher_agent import run_publisher  # noqa: E402
+from social_api import (  # noqa: E402
+    build_youtube_auth_url,
+    complete_youtube_oauth,
+    delete_channel_token,
+    get_publish_hub_status,
+    save_studio_env_keys,
 )
 
 def get_crew_roster() -> dict[str, dict[str, Any]]:
@@ -310,6 +318,7 @@ def build_full_snapshot() -> dict[str, Any]:
         "videos": list_rendered_videos(),
         "meeting": _load_latest_meeting_if_idle(),
         "scheduler": get_scheduler_snapshot(),
+        "publish_hub": get_publish_hub_status(),
     }
 
 
@@ -498,6 +507,36 @@ class RdCustomProposalRequest(BaseModel):
 
 class VideoActionRequest(BaseModel):
     rel_path: str
+
+
+class PublishAppConfigRequest(BaseModel):
+    youtube_client_id: str | None = None
+    youtube_client_secret: str | None = None
+    meta_app_id: str | None = None
+    meta_app_secret: str | None = None
+    tiktok_client_key: str | None = None
+    tiktok_client_secret: str | None = None
+
+
+class OAuthStartRequest(BaseModel):
+    channel: str = Field(default_factory=get_default_channel_slug)
+
+
+class DisconnectPlatformRequest(BaseModel):
+    channel: str
+    platform: str
+
+
+class DirectPublishRequest(BaseModel):
+    channel: str = Field(default_factory=get_default_channel_slug)
+    rel_path: str
+    title: str
+    caption: str | None = None
+    hashtags: list[str] | None = None
+    platforms: list[str] = Field(default_factory=lambda: ["youtube"])
+    privacy: str = "private"  # private | unlisted | public
+    publish_at: str | None = None
+    api_only: bool = True
 
 
 def _resolve_output_video(rel_path: str, require_mp4: bool = False) -> Path:
@@ -999,6 +1038,176 @@ async def api_ceo_resume(req: CeoResumeRequest) -> JSONResponse:
     asyncio.create_task(_watch_subprocess(active_run_proc))
     await ws_manager.broadcast({"type": "pipeline_started", "pid": active_run_proc.pid, "channel": req.channel, "resumed_job_id": req.job_id})
     return JSONResponse({"ok": True, "pid": active_run_proc.pid})
+
+
+# ---------------------------------------------------------------------------
+# Zero-Chrome Direct Publishing Hub & OAuth 2.0 Routes
+# ---------------------------------------------------------------------------
+
+def _oauth_result_html(ok: bool, title: str, subtitle: str) -> HTMLResponse:
+    import html as _html
+
+    accent = "#10b981" if ok else "#f43f5e"
+    icon = "✅" if ok else "⚠️"
+    safe_title = _html.escape(title)
+    safe_sub = _html.escape(subtitle)
+    body = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>{safe_title} — La Casa del Contenido</title>
+  <style>
+    body {{
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: #0b101b; color: #f8fafc; font-family: Consolas, monospace;
+    }}
+    .card {{
+      max-width: 460px; padding: 26px 28px; background: #111827;
+      border: 2px solid {accent}; box-shadow: 5px 5px 0 rgba(0,0,0,0.8); text-align: center;
+    }}
+    h1 {{ font-size: 18px; margin: 0 0 10px; color: {accent}; }}
+    p {{ font-size: 13px; color: #cbd5e1; line-height: 1.5; margin: 0 0 18px; }}
+    button {{
+      background: {accent}; color: #041016; border: none; padding: 9px 18px;
+      font-weight: 700; font-family: inherit; cursor: pointer;
+    }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>{icon} {safe_title}</h1>
+    <p>{safe_sub}</p>
+    <button onclick="window.close()">Close Tab</button>
+  </div>
+  <script>
+    try {{
+      if (window.opener) {{
+        window.opener.postMessage({{ type: "lacasa_oauth_done", ok: {str(ok).lower()} }}, "http://127.0.0.1:8787");
+      }}
+    }} catch (e) {{}}
+  </script>
+</body>
+</html>"""
+    return HTMLResponse(content=body, status_code=200 if ok else 400)
+
+
+@app.get("/api/publish/status")
+async def api_publish_status(request: Request) -> dict[str, Any]:
+    base = str(request.base_url).rstrip("/")
+    return get_publish_hub_status(base)
+
+
+@app.post("/api/publish/config")
+async def api_publish_config(req: PublishAppConfigRequest, request: Request) -> JSONResponse:
+    mapping = {
+        "YOUTUBE_CLIENT_ID": req.youtube_client_id,
+        "YOUTUBE_CLIENT_SECRET": req.youtube_client_secret,
+        "META_APP_ID": req.meta_app_id,
+        "META_APP_SECRET": req.meta_app_secret,
+        "TIKTOK_CLIENT_KEY": req.tiktok_client_key,
+        "TIKTOK_CLIENT_SECRET": req.tiktok_client_secret,
+    }
+    updates = {k: v.strip() for k, v in mapping.items() if v is not None and v.strip()}
+    if not updates:
+        return JSONResponse({"ok": False, "error": "Enter at least one API key/secret to save."}, status_code=400)
+    try:
+        save_studio_env_keys(updates)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    base = str(request.base_url).rstrip("/")
+    hub = get_publish_hub_status(base)
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse({"ok": True, "publish_hub": hub})
+
+
+@app.post("/api/publish/oauth/youtube/start")
+async def api_publish_youtube_oauth_start(req: OAuthStartRequest, request: Request) -> JSONResponse:
+    base = str(request.base_url).rstrip("/")
+    # Canonicalize localhost -> 127.0.0.1 so it matches Google Console redirect URI reliably
+    if "://localhost:" in base:
+        base = base.replace("://localhost:", "://127.0.0.1:")
+    redirect_uri = f"{base}/api/publish/oauth/youtube/callback"
+    try:
+        data = build_youtube_auth_url(req.channel, redirect_uri)
+        return JSONResponse({"ok": True, **data})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+@app.get("/api/publish/oauth/youtube/callback")
+async def api_publish_youtube_oauth_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
+    if error:
+        return _oauth_result_html(False, "YouTube Connection Cancelled", f"Google returned: {error}")
+    if not code or not state:
+        return _oauth_result_html(False, "Missing OAuth Parameters", "Missing authorization code or state. Please click Connect YouTube again from HQ.")
+    base = str(request.base_url).rstrip("/")
+    if "://localhost:" in base:
+        base = base.replace("://localhost:", "://127.0.0.1:")
+    redirect_uri = f"{base}/api/publish/oauth/youtube/callback"
+    try:
+        res = await asyncio.to_thread(complete_youtube_oauth, code, state, redirect_uri)
+        await ws_manager.broadcast(build_full_snapshot())
+        label = res.get("account_name") or res.get("channel_slug") or "YouTube Channel"
+        handle = f" ({res['account_handle']})" if res.get("account_handle") else ""
+        return _oauth_result_html(
+            True,
+            f"Connected {label}{handle}!",
+            f"Saved Zero-Chrome YouTube API access for '{res['channel_slug']}'. You can close this tab and return to your 3D HQ!",
+        )
+    except Exception as exc:
+        return _oauth_result_html(False, "YouTube Connection Failed", str(exc)[:300])
+
+
+@app.post("/api/publish/disconnect")
+async def api_publish_disconnect(req: DisconnectPlatformRequest, request: Request) -> JSONResponse:
+    try:
+        removed = delete_channel_token(req.channel, req.platform)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    base = str(request.base_url).rstrip("/")
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse({"ok": True, "removed": removed, "publish_hub": get_publish_hub_status(base)})
+
+
+@app.post("/api/publish/direct")
+async def api_publish_direct(req: DirectPublishRequest) -> JSONResponse:
+    """Direct Zero-Chrome upload triggered from the 3D HQ PUB Hub."""
+    import time as _time
+
+    target = _resolve_output_video(req.rel_path, require_mp4=True)
+    clean_title = (req.title or target.stem).strip()
+    if not clean_title:
+        return JSONResponse({"ok": False, "error": "Enter a video title first."}, status_code=400)
+    if not req.platforms:
+        return JSONResponse({"ok": False, "error": "Select at least one platform."}, status_code=400)
+
+    job_id = f"pub-{req.channel}-{int(_time.time())}"
+    is_draft = req.privacy.strip().lower() == "private" and not req.publish_at
+    try:
+        rc, res = await asyncio.to_thread(
+            run_publisher,
+            req.channel,
+            job_id,
+            target,
+            clean_title,
+            caption_override=(req.caption or "").strip() or None,
+            hashtags_override=req.hashtags,
+            platforms=req.platforms,
+            draft_mode=is_draft,
+            privacy=req.privacy,
+            publish_at=(req.publish_at or "").strip() or None,
+            api_only=bool(req.api_only),
+            dry_run=False,
+        )
+        await ws_manager.broadcast(build_full_snapshot())
+        return JSONResponse({**res, "exit_code": rc}, status_code=200 if res.get("ok") else 400)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)[:350]}, status_code=500)
 
 
 @app.websocket("/ws")

@@ -7,6 +7,7 @@ import type {
   LiveEvent,
   MeetingState,
   ProjectedLabel,
+  PublishHubSnapshot,
   RdStore,
   SchedulerMode,
   SchedulerSnapshot,
@@ -28,7 +29,7 @@ export const App: React.FC = () => {
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
   const [meeting, setMeeting] = useState<MeetingState | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"cmd" | "meet" | "rd" | "feed" | "videos">("cmd");
+  const [activeTab, setActiveTab] = useState<"cmd" | "pub" | "meet" | "rd" | "feed" | "videos">("cmd");
   const [camPreset, setCamPreset] = useState<CameraPreset>("overview");
   const [retroPixel, setRetroPixel] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
@@ -63,6 +64,21 @@ export const App: React.FC = () => {
   const [schedMeeting, setSchedMeeting] = useState(true);
   const [schedBusy, setSchedBusy] = useState(false);
   const [schedToast, setSchedToast] = useState<string | null>(null);
+
+  // Zero-Chrome Direct Publishing Hub (`PUB` tab)
+  const [pubHub, setPubHub] = useState<PublishHubSnapshot | null>(null);
+  const [pubShowKeys, setPubShowKeys] = useState(false);
+  const [ytClientIdInput, setYtClientIdInput] = useState("");
+  const [ytClientSecretInput, setYtClientSecretInput] = useState("");
+  const [pubVideoRelPath, setPubVideoRelPath] = useState("");
+  const [pubTitle, setPubTitle] = useState("");
+  const [pubCaption, setPubCaption] = useState("");
+  const [pubPrivacy, setPubPrivacy] = useState<"private" | "unlisted" | "public">("private");
+  const [pubScheduleOn, setPubScheduleOn] = useState(false);
+  const [pubScheduleAt, setPubScheduleAt] = useState("");
+  const [pubBusy, setPubBusy] = useState(false);
+  const [pubToast, setPubToast] = useState<string | null>(null);
+  const [pubLastUrl, setPubLastUrl] = useState<string | null>(null);
 
   // Direct Per-Agent Private Chat state (100% isolated per agent!)
   const [chatAgentId, setChatAgentId] = useState<string>("content-advisor");
@@ -171,6 +187,9 @@ export const App: React.FC = () => {
         setSchedSnap(data.scheduler);
         setSchedTime(data.scheduler.config.run_time || "09:00");
         setSchedMeeting(Boolean(data.scheduler.config.with_meeting));
+      }
+      if (data.publish_hub) {
+        setPubHub(data.publish_hub);
       }
       const nextVideos = data.videos || [];
       setSelectedVideoUrl((prev) => {
@@ -870,6 +889,193 @@ export const App: React.FC = () => {
     updateScheduler({ channels: next });
   };
 
+  const refreshPublishHub = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/publish/status`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.ok) setPubHub(data);
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "pub") {
+      refreshPublishHub();
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.data && ev.data.type === "lacasa_oauth_done") {
+        refreshPublishHub();
+        setPubToast(ev.data.ok ? "✅ YouTube channel connected via API!" : "⚠️ Connection was not completed.");
+      }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, []);
+
+  const openVideoInPublishHub = (v: VideoAsset) => {
+    const slug = v.channel || (v.rel_path.includes("/") ? v.rel_path.split("/")[0] : primarySlug);
+    selectChannel(slug);
+    setPubVideoRelPath(v.rel_path);
+    const cleanName = v.name
+      .replace(/\.mp4$/i, "")
+      .replace(/^[a-z0-9]+-\d{4}-\d{2}-\d{2}-\d{6}-?/i, "")
+      .replace(/[-_]+/g, " ")
+      .trim();
+    if (cleanName && cleanName.length >= 4) {
+      setPubTitle(cleanName);
+    }
+    const chInfo = pubHub?.channels?.find((c) => c.slug === slug);
+    if (chInfo?.hashtags?.length && !pubCaption.trim()) {
+      setPubCaption(chInfo.hashtags.join(" "));
+    }
+    setPubToast(null);
+    setPubLastUrl(null);
+    setActiveTab("pub");
+  };
+
+  const saveYoutubeKeys = async () => {
+    const cid = ytClientIdInput.trim();
+    const sec = ytClientSecretInput.trim();
+    if (!cid || !sec) {
+      setPubToast("Paste both your Google Client ID and Client Secret first.");
+      return;
+    }
+    setPubBusy(true);
+    setPubToast(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/publish/config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ youtube_client_id: cid, youtube_client_secret: sec }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setPubToast(data.error || "Could not save keys.");
+      } else {
+        if (data.publish_hub) setPubHub(data.publish_hub);
+        setYtClientIdInput("");
+        setYtClientSecretInput("");
+        setPubShowKeys(false);
+        setPubToast("✅ Saved YouTube Master App keys! Now click CONNECT YOUTUBE on any channel.");
+      }
+    } catch (err) {
+      setPubToast(String(err));
+    } finally {
+      setPubBusy(false);
+    }
+  };
+
+  const connectYoutubeChannel = async (slug: string) => {
+    setPubBusy(true);
+    setPubToast(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/publish/oauth/youtube/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel: slug }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok || !data.auth_url) {
+        setPubToast(data.error || "Could not start YouTube connection.");
+      } else {
+        window.open(data.auth_url, "_blank", "noopener,noreferrer");
+        setPubToast("Opened Google sign-in tab — pick your channel account and click Allow!");
+      }
+    } catch (err) {
+      setPubToast(String(err));
+    } finally {
+      setPubBusy(false);
+    }
+  };
+
+  const disconnectPlatform = async (slug: string, platform: string) => {
+    if (!window.confirm(`Disconnect ${platform.toUpperCase()} API for ${channelNameBySlug.get(slug) || slug}?`)) {
+      return;
+    }
+    setPubBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/publish/disconnect`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel: slug, platform }),
+      });
+      const data = await res.json();
+      if (data.publish_hub) setPubHub(data.publish_hub);
+      setPubToast(`Disconnected ${platform.toUpperCase()} for ${channelNameBySlug.get(slug) || slug}.`);
+    } catch (err) {
+      setPubToast(String(err));
+    } finally {
+      setPubBusy(false);
+    }
+  };
+
+  const triggerDirectPublish = async () => {
+    const chosenRel = pubVideoRelPath || (snapshot?.videos?.[0]?.rel_path ?? "");
+    if (!chosenRel) {
+      setPubToast("Select a rendered Short first.");
+      return;
+    }
+    const cleanTitle = pubTitle.trim();
+    if (!cleanTitle) {
+      setPubToast("Enter a video title before uploading.");
+      return;
+    }
+    if (pubScheduleOn && !pubScheduleAt.trim()) {
+      setPubToast("Pick a future date & time for scheduled publishing.");
+      return;
+    }
+    if (pubPrivacy === "public" && !pubScheduleOn) {
+      const ok = window.confirm(
+        `Publish "${cleanTitle}" PUBLICLY right now to ${selectedChannel?.display_name || selectedChannelSlug}?`
+      );
+      if (!ok) return;
+    }
+    setPubBusy(true);
+    setPubToast("Uploading via Zero-Chrome YouTube API...");
+    setPubLastUrl(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/publish/direct`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel: selectedChannelSlug,
+          rel_path: chosenRel,
+          title: cleanTitle,
+          caption: pubCaption.trim() || null,
+          platforms: ["youtube"],
+          privacy: pubScheduleOn ? "private" : pubPrivacy,
+          publish_at: pubScheduleOn ? pubScheduleAt : null,
+          api_only: true,
+        }),
+      });
+      const data = await res.json();
+      const ytRes = (data.results || []).find((r: { platform?: string }) => r.platform === "youtube");
+      if (!res.ok || !data.ok) {
+        setPubToast(`⚠️ ${ytRes?.error || data.error || "Upload failed"}`);
+      } else {
+        const url = ytRes?.post_url || null;
+        setPubLastUrl(url);
+        setPubToast(
+          pubScheduleOn
+            ? `✅ Scheduled via YouTube API (0 Chrome)!`
+            : pubPrivacy === "private"
+            ? `✅ Uploaded Private Draft via YouTube API (0 Chrome)!`
+            : `✅ Published (${pubPrivacy}) via YouTube API (0 Chrome)!`
+        );
+      }
+    } catch (err) {
+      setPubToast(String(err));
+    } finally {
+      setPubBusy(false);
+    }
+  };
+
   const triggerResume = async () => {
     if (!pausedJob) return;
     setBusyCmd(true);
@@ -1267,6 +1473,14 @@ export const App: React.FC = () => {
               onClick={() => setActiveTab("cmd")}
             >
               CMD
+            </button>
+            <button
+              className={`drawer-tab ${activeTab === "pub" ? "active" : ""}`}
+              onClick={() => setActiveTab("pub")}
+              style={{ color: activeTab === "pub" ? "#34d399" : undefined }}
+              title="Zero-Chrome Direct API Publishing Hub"
+            >
+              PUB
             </button>
             <button
               className={`drawer-tab ${activeTab === "meet" ? "active" : ""}`}
@@ -1727,6 +1941,320 @@ export const App: React.FC = () => {
                 </div>
               </>
             ) : null}
+
+            {activeTab === "pub" ? (() => {
+              const ytApp = pubHub?.apps?.youtube;
+              const ytConfigured = Boolean(ytApp?.configured);
+              const redirectUri = ytApp?.redirect_uri || "http://127.0.0.1:8787/api/publish/oauth/youtube/callback";
+              const hubChannels = pubHub?.channels ?? [];
+              const activeHubCh = hubChannels.find((c) => c.slug === selectedChannelSlug) ?? hubChannels[0];
+              const activeYtConnected = Boolean(activeHubCh?.connections?.youtube?.connected);
+              const allVideos = snapshot?.videos ?? [];
+              const activeVideoVal = pubVideoRelPath || allVideos[0]?.rel_path || "";
+
+              return (
+                <>
+                  {/* 1. CHANNEL API CONNECTIONS (1 App -> Unlimited Channels!) */}
+                  <div className="control-box">
+                    <div className="status-box-top">
+                      <span className="section-hdr" style={{ color: "#34d399" }}>
+                        ZERO-CHROME PUBLISH HUB
+                      </span>
+                      <span className={`pub-badge ${ytConfigured ? "ok" : ""}`}>
+                        {ytConfigured ? "YT APP OK" : "SETUP"}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 10.5, color: "#94a3b8", lineHeight: 1.4 }}>
+                      Connect each channel once — Python uploads directly via official APIs with <strong>0 Chrome windows</strong>.
+                    </div>
+
+                    {hubChannels.map((hc) => {
+                      const yt = hc.connections.youtube;
+                      return (
+                        <div key={hc.slug} className="pub-conn-card">
+                          <div className="pub-conn-head">
+                            <span className="pub-conn-title">{hc.display_name}</span>
+                            <span style={{ fontSize: 9.5, color: "#64748b" }}>{hc.handle}</span>
+                          </div>
+                          <div className="pub-plat-row">
+                            <span style={{ color: yt.connected ? "#6ee7b7" : "#cbd5e1" }}>
+                              {yt.connected
+                                ? `✅ YT: ${yt.account_name || hc.display_name}`
+                                : "YouTube Data API"}
+                            </span>
+                            {yt.connected ? (
+                              <button
+                                type="button"
+                                className="px-btn"
+                                style={{ padding: "2px 6px", fontSize: 7.5, borderColor: "#475569", color: "#94a3b8" }}
+                                disabled={pubBusy}
+                                onClick={() => disconnectPlatform(hc.slug, "youtube")}
+                                title="Disconnect YouTube API token for this channel"
+                              >
+                                UNLINK
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="px-btn cyan"
+                                style={{ padding: "3px 7px", fontSize: 7.5 }}
+                                disabled={pubBusy || !ytConfigured}
+                                onClick={() => connectYoutubeChannel(hc.slug)}
+                                title={ytConfigured ? "Connect this channel's YouTube account once" : "Paste your YouTube Master App keys below first"}
+                              >
+                                CONNECT YT
+                              </button>
+                            )}
+                          </div>
+                          <div className="compact-pill-row">
+                            <span className="pub-badge soon">IG · Stage 2</span>
+                            <span className="pub-badge soon">FB · Stage 2</span>
+                            <span className="pub-badge soon">TT · Stage 3</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* 2. ONE-TIME YOUTUBE MASTER APP KEYS (Auto-collapses once saved!) */}
+                  <div className="control-box">
+                    <div className="status-box-top">
+                      <span className="section-hdr">YOUTUBE MASTER APP (1-TIME)</span>
+                      <button
+                        type="button"
+                        className="px-btn"
+                        style={{ padding: "2px 6px", fontSize: 7.5 }}
+                        onClick={() => setPubShowKeys((v) => !v)}
+                      >
+                        {!ytConfigured || pubShowKeys ? "HIDE" : "EDIT"}
+                      </button>
+                    </div>
+                    {ytConfigured && !pubShowKeys ? (
+                      <div style={{ fontSize: 10, color: "#6ee7b7" }}>
+                        ✅ Saved locally in <code>studio/.env</code> ({ytApp?.client_id_masked})
+                      </div>
+                    ) : (
+                      <>
+                        <div className="field-label">Redirect URI (paste in Google Cloud Console)</div>
+                        <div className="pub-uri-row">
+                          <span className="pub-uri-code" title={redirectUri}>{redirectUri}</span>
+                          <button
+                            type="button"
+                            className="px-btn"
+                            style={{ padding: "4px 6px", fontSize: 7.5 }}
+                            onClick={() => {
+                              navigator.clipboard?.writeText(redirectUri).catch(() => {});
+                              setPubToast("Copied Redirect URI to clipboard!");
+                            }}
+                          >
+                            COPY
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          className="px-input"
+                          value={ytClientIdInput}
+                          onChange={(e) => setYtClientIdInput(e.target.value)}
+                          placeholder="Google OAuth Client ID (...apps.googleusercontent.com)"
+                        />
+                        <input
+                          type="password"
+                          className="px-input"
+                          value={ytClientSecretInput}
+                          onChange={(e) => setYtClientSecretInput(e.target.value)}
+                          placeholder="Google OAuth Client Secret"
+                        />
+                        <button
+                          type="button"
+                          className="px-btn cyan"
+                          disabled={pubBusy || !ytClientIdInput.trim() || !ytClientSecretInput.trim()}
+                          onClick={saveYoutubeKeys}
+                        >
+                          SAVE YOUTUBE APP KEYS
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {/* 3. DIRECT ZERO-CHROME UPLOADER */}
+                  <div className="control-box">
+                    <div className="section-hdr" style={{ color: "#67e8f9" }}>
+                      DIRECT API UPLOAD (0 CHROME)
+                    </div>
+
+                    {channelsList.length > 1 ? (
+                      <div className="compact-pill-row">
+                        {channelsList.map((c) => (
+                          <button
+                            key={c.slug}
+                            type="button"
+                            className={`compact-pill ${c.slug === selectedChannelSlug ? "active" : ""}`}
+                            onClick={() => selectChannel(c.slug)}
+                          >
+                            {c.display_name}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    <div className="field-label">Rendered Short (.mp4)</div>
+                    <select
+                      className="px-select"
+                      value={activeVideoVal}
+                      onChange={(e) => setPubVideoRelPath(e.target.value)}
+                    >
+                      {allVideos.length === 0 ? (
+                        <option value="">No rendered Shorts yet</option>
+                      ) : (
+                        allVideos.map((v) => {
+                          const slug = v.channel || (v.rel_path.includes("/") ? v.rel_path.split("/")[0] : primarySlug);
+                          const chLbl = channelNameBySlug.get(slug) || slug;
+                          return (
+                            <option key={v.rel_path} value={v.rel_path}>
+                              [{chLbl}] {v.name} ({v.size_mb} MB)
+                            </option>
+                          );
+                        })
+                      )}
+                    </select>
+
+                    <div className="field-label">Short Title (#shorts added automatically)</div>
+                    <input
+                      type="text"
+                      className="px-input"
+                      value={pubTitle}
+                      onChange={(e) => setPubTitle(e.target.value)}
+                      placeholder="Ranking Funniest Animal Fails"
+                    />
+
+                    <div className="field-label">Caption &amp; Hashtags (Optional)</div>
+                    <textarea
+                      className="chat-textarea"
+                      style={{ minHeight: 48 }}
+                      value={pubCaption}
+                      onChange={(e) => setPubCaption(e.target.value)}
+                      placeholder="Leave blank to auto-generate with channel hashtags..."
+                    />
+
+                    <div className="field-label">Publish Mode</div>
+                    <div className="sched-modes">
+                      <button
+                        type="button"
+                        className={`sched-mode-btn ${!pubScheduleOn && pubPrivacy === "private" ? "active-drafts" : ""}`}
+                        onClick={() => {
+                          setPubScheduleOn(false);
+                          setPubPrivacy("private");
+                        }}
+                      >
+                        PRIVATE
+                        <br />
+                        DRAFT
+                      </button>
+                      <button
+                        type="button"
+                        className={`sched-mode-btn ${pubScheduleOn ? "active-semi" : ""}`}
+                        onClick={() => {
+                          setPubScheduleOn(true);
+                          setPubPrivacy("private");
+                        }}
+                      >
+                        SCHEDULE
+                        <br />
+                        LATER
+                      </button>
+                      <button
+                        type="button"
+                        className={`sched-mode-btn ${!pubScheduleOn && pubPrivacy === "public" ? "active-manual" : ""}`}
+                        style={!pubScheduleOn && pubPrivacy === "public" ? { borderColor: "#e11d48", color: "#fda4af" } : undefined}
+                        onClick={() => {
+                          setPubScheduleOn(false);
+                          setPubPrivacy("public");
+                        }}
+                      >
+                        PUBLIC
+                        <br />
+                        LIVE
+                      </button>
+                    </div>
+
+                    {pubScheduleOn ? (
+                      <>
+                        <div className="field-label">Local Publish Date &amp; Time</div>
+                        <input
+                          type="datetime-local"
+                          className="px-input"
+                          value={pubScheduleAt}
+                          onChange={(e) => setPubScheduleAt(e.target.value)}
+                        />
+                      </>
+                    ) : null}
+
+                    <button
+                      type="button"
+                      className="px-btn primary"
+                      disabled={pubBusy || !activeYtConnected || !activeVideoVal || !pubTitle.trim()}
+                      onClick={triggerDirectPublish}
+                      title={
+                        activeYtConnected
+                          ? "Upload directly to YouTube via Python Data API v3 (0 Chrome windows)"
+                          : "Connect this channel's YouTube account above first"
+                      }
+                    >
+                      {pubBusy
+                        ? "UPLOADING VIA API…"
+                        : pubScheduleOn
+                        ? "SCHEDULE TO YOUTUBE (0 CHROME)"
+                        : pubPrivacy === "private"
+                        ? "UPLOAD PRIVATE DRAFT (0 CHROME)"
+                        : "PUBLISH LIVE TO YOUTUBE (0 CHROME)"}
+                    </button>
+
+                    {!activeYtConnected ? (
+                      <div style={{ fontSize: 10, color: "#fbbf24" }}>
+                        Connect YouTube for {selectedChannel?.display_name || selectedChannelSlug} above to enable 0-Chrome uploads.
+                      </div>
+                    ) : null}
+
+                    {pubToast ? (
+                      <div className="rd-status-pill info" style={{ fontSize: 10, wordBreak: "break-word" }}>
+                        {pubToast}
+                        {pubLastUrl ? (
+                          <div style={{ marginTop: 4 }}>
+                            <a href={pubLastUrl} target="_blank" rel="noreferrer" style={{ color: "#6ee7b7" }}>
+                              ▶ Open on YouTube
+                            </a>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* 4. RECENT API & DRAFT UPLOADS */}
+                  {(snapshot?.recent_uploads ?? []).length > 0 ? (
+                    <div className="control-box">
+                      <div className="section-hdr">RECENT UPLOADS</div>
+                      {(snapshot?.recent_uploads ?? []).slice(0, 6).map((u, idx) => (
+                        <div key={`${u.job_id}-${u.platform}-${idx}`} className={`pub-history-item ${u.status === "ok" ? "" : "err"}`}>
+                          <div className="pub-conn-head">
+                            <strong style={{ color: "#e2e8f0" }}>
+                              {u.platform.toUpperCase()} • {u.mode || u.status}
+                            </strong>
+                            <span style={{ color: u.status === "ok" ? "#6ee7b7" : "#fda4af" }}>{u.status}</span>
+                          </div>
+                          {u.post_url ? (
+                            <a href={u.post_url} target="_blank" rel="noreferrer" style={{ color: "#67e8f9", wordBreak: "break-all" }}>
+                              {u.post_url}
+                            </a>
+                          ) : u.error ? (
+                            <span style={{ color: "#fda4af" }}>{u.error.slice(0, 120)}</span>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </>
+              );
+            })() : null}
 
             {activeTab === "meet" ? (
               <>
@@ -2255,6 +2783,21 @@ export const App: React.FC = () => {
                         </div>
                       </button>
                       <div className="video-item-actions">
+                        <button
+                          type="button"
+                          className="video-icon-btn"
+                          title="Publish via Zero-Chrome API Hub"
+                          aria-label={`Publish ${v.name} via API`}
+                          disabled={videoBusyPath === v.rel_path}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openVideoInPublishHub(v);
+                          }}
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M8 11V2.5M4.5 6L8 2.5 11.5 6M2.5 11.5v2h11v-2" />
+                          </svg>
+                        </button>
                         <button
                           type="button"
                           className="video-icon-btn"

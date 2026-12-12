@@ -345,7 +345,7 @@ body,
   top: 56px;
   right: 10px;
   bottom: 10px;
-  width: 280px;
+  width: 298px;
   z-index: 25;
   display: flex;
   flex-direction: column;
@@ -358,14 +358,14 @@ body,
 
 .drawer-tabs {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   border-bottom: 1px solid var(--panel-border);
 }
 
 .drawer-tab {
   font-family: var(--font-pixel);
-  font-size: 8px;
-  padding: 8px 3px;
+  font-size: 7.5px;
+  padding: 8px 2px;
   background: #0d1422;
   color: var(--text-muted);
   border: none;
@@ -1244,4 +1244,86 @@ body,
   background: rgba(16, 185, 129, 0.16);
   border-color: #10b981;
   color: #a7f3d0;
+}
+
+/* Zero-Chrome Direct Publish Hub (`PUB` Tab) */
+.pub-conn-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  background: #09101c;
+  border: 1px solid #1e293b;
+}
+
+.pub-conn-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.pub-conn-title {
+  font-family: var(--font-pixel);
+  font-size: 8.5px;
+  color: #f8fafc;
+}
+
+.pub-plat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+}
+
+.pub-badge {
+  font-family: var(--font-pixel);
+  font-size: 7px;
+  padding: 2px 5px;
+  border: 1px solid #334155;
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.7);
+}
+.pub-badge.ok {
+  border-color: #10b981;
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.14);
+}
+.pub-badge.soon {
+  border-color: #334155;
+  color: #64748b;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.pub-uri-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.pub-uri-code {
+  flex: 1;
+  font-size: 9.5px;
+  color: #67e8f9;
+  background: #060b14;
+  border: 1px solid #1e293b;
+  padding: 5px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pub-history-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  background: #0a101d;
+  border: 1px solid #1e293b;
+  border-left: 3px solid #10b981;
+  font-size: 10px;
+}
+.pub-history-item.err {
+  border-left-color: #e11d48;
 }
