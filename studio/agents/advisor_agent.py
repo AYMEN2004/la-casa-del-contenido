@@ -19,7 +19,7 @@ Strict Role Isolation:
   - NEVER scrapes, NEVER generates AI clips, NEVER runs Remotion, and NEVER uploads itself!
   - Instead, delegates each single-responsibility stage to its own isolated worker subprocess
     via structured JSON Handoff Tickets:
-      1. Channel Office -> `scraper_agent.py`   (TikTok / Instagram / Reddit / X ONLY)
+      1. Channel Office -> `scraper_agent.py`   (TikTok / Instagram / X ONLY — NEVER Reddit)
       2. External AI Studio -> `flow_agent.py`  (`shared-flow-agent`: Omni 1.2 / Nano Banana 2.1)
       3. Channel Office -> `editor_agent.py`    (Remotion 5-clip render + QC)
       4. Channel Office -> `publisher_agent.py` (YT / TikTok / IG / FB)
@@ -430,7 +430,7 @@ def coordinate_channel_job(ticket: dict[str, Any]) -> tuple[int, dict[str, Any]]
     need_separate_opener = (custom_hook_path is not None) or use_flow or ai_trend_hook
     needed_real_clips = 4 if need_separate_opener else 5
 
-    # --- STAGE 2: Dispatch Channel Office SCRAPER (strictly TikTok, IG, Reddit, X — 100% REAL CATS, viral ranked!) ---
+    # --- STAGE 2: Dispatch Channel Office SCRAPER (strictly TikTok, IG, X — NEVER Reddit — 100% REAL clips!) ---
     if "scraper" not in completed:
         bus.emit(
             AGENT_ID,
@@ -438,7 +438,7 @@ def coordinate_channel_job(ticket: dict[str, Any]) -> tuple[int, dict[str, Any]]
             ROLE,
             STATION,
             "working",
-            f"Delegating {needed_real_clips} REAL viral cat clips (TT/IG/Reddit/X) to {ch['slug']}-scraper...",
+            f"Delegating {needed_real_clips} REAL viral clips (TT/IG/X) to {ch['slug']}-scraper...",
             progress=0.25,
         )
         if simulate_quota_at == "scraper":

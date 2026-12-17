@@ -7,7 +7,7 @@ Org Hierarchy enforced across all telemetry & 3D Pixel-Art HQ stations:
   - Content Advisor       (`content-advisor`, channel="hq",        station="advisor_desk")
   - Shared AI Studio      (`shared-flow-agent`, channel="shared_ai", station="flow_studio")  [OUTSIDE channels]
   - Inside each Channel Office (e.g. `channel-01` / `<channel_slug>`):
-      - `<slug>-scraper`   (station="scout_terminal")  [ONLY TikTok, Instagram, Reddit, X]
+      - `<slug>-scraper`   (station="scout_terminal")  [ONLY TikTok, Instagram, X — NEVER Reddit]
       - `<slug>-editor`    (station="edit_bay")        [ONLY Remotion render + QC]
       - `<slug>-publisher` (station="upload_tower")    [ONLY 4-platform uploads]
 """

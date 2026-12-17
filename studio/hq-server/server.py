@@ -1472,6 +1472,43 @@ async def api_strategy_lint_caption(req: StrategyLintRequest) -> JSONResponse:
     return JSONResponse(res)
 
 
+class GrokAskRequest(BaseModel):
+    prompt: str
+    model: str = "grok-4.6"
+    permission_mode: str = "plan"
+
+
+@app.get("/api/grok/status")
+async def api_grok_status() -> JSONResponse:
+    from grok_bridge import get_grok_status
+
+    return JSONResponse(await asyncio.to_thread(get_grok_status))
+
+
+@app.post("/api/grok/sync")
+async def api_grok_sync() -> JSONResponse:
+    from grok_bridge import read_grok_outbox, sync_obsidian_brain
+
+    sync_res = await asyncio.to_thread(sync_obsidian_brain, "sync: 3D HQ studio brain sync")
+    outbox = await asyncio.to_thread(read_grok_outbox, pull_first=False)
+    return JSONResponse({"ok": bool(sync_res.get("ok")), "sync": sync_res, "outbox": outbox.get("intel", {})})
+
+
+@app.post("/api/grok/ask")
+async def api_grok_ask(req: GrokAskRequest) -> JSONResponse:
+    from grok_bridge import ask_grok_build
+
+    if not req.prompt.strip():
+        return JSONResponse({"ok": False, "error": "Prompt is required."}, status_code=400)
+    res = await asyncio.to_thread(
+        ask_grok_build,
+        req.prompt.strip(),
+        model=req.model or "grok-4.6",
+        permission_mode=req.permission_mode or "plan",
+    )
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket) -> None:
     await ws_manager.connect(ws)

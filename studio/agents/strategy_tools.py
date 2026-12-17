@@ -190,7 +190,7 @@ def run_last30days_trend_scan(
 ) -> dict[str, Any]:
     """
     LUKE-TREND (`strat-trend-worker`) — 30-day multi-source social trend scanner.
-    Combines `last30days.py` (Reddit/HN/YouTube/X-via-Grok) + fast keyless YouTube Shorts probe.
+    Combines `last30days.py` (YouTube/X-via-Grok — STRICTLY NO REDDIT per owner rule!) + fast keyless YouTube Shorts probe.
     Returns strictly sanitized trend angles with zero prompt-injection surface.
     """
     bus = StudioBus()
@@ -246,7 +246,8 @@ def run_last30days_trend_scan(
             if env_map.get(k) and not run_env.get(k):
                 run_env[k] = env_map[k]
 
-        sources_arg = "x,youtube,reddit,hackernews" if grok_ready else "youtube,reddit,hackernews"
+        # Owner Hard Rule: NEVER scrape or query Reddit! Use YouTube + optional X (via Grok) only.
+        sources_arg = "x,youtube" if grok_ready else "youtube"
         cmd = [
             py312,
             str(LAST30DAYS_SCRIPT),
