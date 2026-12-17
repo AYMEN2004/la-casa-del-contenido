@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Stage 1 Editorial — HyperFrames 9:16 8s</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: #05070b;
+      font-family: Inter, "Segoe UI", Arial, sans-serif;
+    }
+
+    #root {
+      position: relative;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: #05070b;
+    }
+
+    .clip {
+      position: absolute;
+      inset: 0;
+      width: 1080px;
+      height: 1920px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .grid-bg {
+      position: absolute;
+      inset: -120px;
+      background-image:
+        linear-gradient(rgba(255, 255, 255, 0.06) 2px, transparent 2px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.06) 2px, transparent 2px);
+      background-size: 90px 90px;
+      animation: gridDrift 2.2s linear infinite;
+    }
+
+    .ring {
+      position: relative;
+      width: 760px;
+      height: 760px;
+      border-radius: 50%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 48px;
+      backdrop-filter: blur(8px);
+    }
+
+    .tag {
+      font-size: 30px;
+      font-weight: 800;
+      letter-spacing: 5px;
+      text-transform: uppercase;
+      margin-bottom: 24px;
+    }
+
+    .headline {
+      color: #ffffff;
+      font-size: 88px;
+      font-weight: 900;
+      line-height: 1.04;
+      letter-spacing: -1px;
+      text-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+    }
+
+    .scanline {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 10px;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+      animation: scanSweep 1.8s ease-in-out infinite;
+    }
+
+    /* Cut 1: 0s - 2.2s */
+    .cut-1 {
+      background: radial-gradient(circle at 50% 38%, #1c2541 0%, #0b132b 65%, #05070b 100%);
+      animation: zoomIn 2.2s ease-out forwards;
+    }
+    .cut-1 .ring {
+      border: 5px solid rgba(0, 229, 255, 0.45);
+      box-shadow: 0 0 90px rgba(0, 229, 255, 0.22);
+    }
+    .cut-1 .tag { color: #00e5ff; }
+
+    /* Cut 2: 2.0s - 4.2s (diagonal wipe in) */
+    .cut-2 {
+      background: radial-gradient(circle at 30% 60%, #474973 0%, #161b33 65%, #05070b 100%);
+      animation: wipeIn 0.4s cubic-bezier(0.22, 1, 0.36, 1) 2s both, zoomIn 2.2s ease-out 2s forwards;
+    }
+    .cut-2 .ring {
+      border: 5px solid rgba(255, 215, 0, 0.5);
+      box-shadow: 0 0 90px rgba(255, 215, 0, 0.22);
+    }
+    .cut-2 .tag { color: #ffd700; }
+
+    /* Cut 3: 4.0s - 6.2s (scale pop in) */
+    .cut-3 {
+      background: radial-gradient(circle at 70% 45%, #3d314a 0%, #1a1423 65%, #05070b 100%);
+      animation: popScale 0.45s cubic-bezier(0.16, 1, 0.3, 1) 4s both;
+    }
+    .cut-3 .ring {
+      border: 5px solid rgba(255, 140, 0, 0.55);
+      box-shadow: 0 0 90px rgba(255, 140, 0, 0.25);
+    }
+    .cut-3 .tag { color: #ff8c00; }
+
+    /* Cut 4: 6.0s - 8.0s (flash transition) */
+    .cut-4 {
+      background: radial-gradient(circle at 50% 50%, #4a1525 0%, #1b0b14 68%, #05070b 100%);
+      animation: flashIn 0.45s ease-out 6s both, zoomIn 2.0s ease-out 6s forwards;
+    }
+    .cut-4 .ring {
+      border: 5px solid rgba(255, 42, 42, 0.6);
+      box-shadow: 0 0 110px rgba(255, 42, 42, 0.28);
+    }
+    .cut-4 .tag { color: #ff2a2a; }
+
+    @keyframes zoomIn {
+      from { transform: scale(1); }
+      to { transform: scale(1.08); }
+    }
+
+    @keyframes wipeIn {
+      from { clip-path: polygon(0 0, 0 0, 0 100%, 0 100%); }
+      to { clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); }
+    }
+
+    @keyframes popScale {
+      from { opacity: 0; transform: scale(1.16); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    @keyframes flashIn {
+      0% { filter: brightness(2.4); opacity: 0.4; }
+      100% { filter: brightness(1); opacity: 1; }
+    }
+
+    @keyframes gridDrift {
+      from { transform: translateY(0); }
+      to { transform: translateY(90px); }
+    }
+
+    @keyframes scanSweep {
+      0% { top: 15%; opacity: 0; }
+      40% { opacity: 0.8; }
+      100% { top: 85%; opacity: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div
+    id="root"
+    data-composition-id="stage1-editorial"
+    data-start="0"
+    data-duration="8"
+    data-width="1080"
+    data-height="1920"
+    data-fps="30"
+  >
+    <audio
+      id="editorial-audio"
+      src="stage1_audio.wav"
+      data-start="0"
+      data-duration="8"
+    ></audio>
+
+    <div class="clip cut-1" data-start="0" data-duration="2.2" data-track-index="0">
+      <div class="grid-bg"></div>
+      <div class="scanline"></div>
+      <div class="ring">
+        <div class="tag">STAGE 1 // CUT 01</div>
+        <div class="headline">5 TECH<br />SHIFTS</div>
+      </div>
+    </div>
+
+    <div class="clip cut-2" data-start="2" data-duration="2.2" data-track-index="1">
+      <div class="grid-bg"></div>
+      <div class="scanline"></div>
+      <div class="ring">
+        <div class="tag">STAGE 1 // CUT 02</div>
+        <div class="headline">LOCAL AI<br />PIPELINES</div>
+      </div>
+    </div>
+
+    <div class="clip cut-3" data-start="4" data-duration="2.2" data-track-index="0">
+      <div class="grid-bg"></div>
+      <div class="scanline"></div>
+      <div class="ring">
+        <div class="tag">STAGE 1 // CUT 03</div>
+        <div class="headline">ZERO CLOUD<br />LATENCY</div>
+      </div>
+    </div>
+
+    <div class="clip cut-4" data-start="6" data-duration="2" data-track-index="1">
+      <div class="grid-bg"></div>
+      <div class="scanline"></div>
+      <div class="ring">
+        <div class="tag">STAGE 1 // CUT 04</div>
+        <div class="headline">SUB-SECOND<br />CUTS</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
