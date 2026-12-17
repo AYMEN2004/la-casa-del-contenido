@@ -4,6 +4,7 @@ import type {
   AgentRecord,
   CameraPreset,
   DirectChatState,
+  FranceRelaySnapshot,
   LiveEvent,
   MeetingState,
   ProjectedLabel,
@@ -65,11 +66,19 @@ export const App: React.FC = () => {
   const [schedBusy, setSchedBusy] = useState(false);
   const [schedToast, setSchedToast] = useState<string | null>(null);
 
-  // Zero-Chrome Direct Publishing Hub (`PUB` tab)
+  // Zero-Chrome Direct Publishing Hub + 2-Way France Relay (`PUB` tab)
+  const [pubMode, setPubMode] = useState<"france" | "local">("france");
   const [pubHub, setPubHub] = useState<PublishHubSnapshot | null>(null);
+  const [franceRelay, setFranceRelay] = useState<FranceRelaySnapshot | null>(null);
   const [pubShowKeys, setPubShowKeys] = useState(false);
   const [ytClientIdInput, setYtClientIdInput] = useState("");
   const [ytClientSecretInput, setYtClientSecretInput] = useState("");
+  const [metaAppIdInput, setMetaAppIdInput] = useState("");
+  const [metaAppSecretInput, setMetaAppSecretInput] = useState("");
+  const [ttClientKeyInput, setTtClientKeyInput] = useState("");
+  const [ttClientSecretInput, setTtClientSecretInput] = useState("");
+  const [relayFolderInput, setRelayFolderInput] = useState("");
+  const [relayPlatforms, setRelayPlatforms] = useState<string[]>(["youtube", "instagram", "facebook", "tiktok"]);
   const [pubVideoRelPath, setPubVideoRelPath] = useState("");
   const [pubTitle, setPubTitle] = useState("");
   const [pubCaption, setPubCaption] = useState("");
@@ -190,6 +199,12 @@ export const App: React.FC = () => {
       }
       if (data.publish_hub) {
         setPubHub(data.publish_hub);
+      }
+      if (data.france_relay) {
+        setFranceRelay(data.france_relay);
+        if (data.france_relay.drive_folder_id) {
+          setRelayFolderInput((prev) => prev || data.france_relay!.drive_folder_id);
+        }
       }
       const nextVideos = data.videos || [];
       setSelectedVideoUrl((prev) => {
@@ -891,13 +906,202 @@ export const App: React.FC = () => {
 
   const refreshPublishHub = async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/publish/status`);
-      if (res.ok) {
-        const data = await res.json();
+      const [pubRes, relRes] = await Promise.all([
+        fetch(`${API_BASE}/api/publish/status`),
+        fetch(`${API_BASE}/api/relay/status`),
+      ]);
+      if (pubRes.ok) {
+        const data = await pubRes.json();
         if (data.ok) setPubHub(data);
+      }
+      if (relRes.ok) {
+        const rdata = await relRes.json();
+        if (rdata.ok) {
+          setFranceRelay(rdata);
+          if (rdata.drive_folder_id) setRelayFolderInput(rdata.drive_folder_id);
+        }
       }
     } catch {
       /* ignore */
+    }
+  };
+
+  const saveMasterApiKeys = async () => {
+    const payload: Record<string, string> = {};
+    if (ytClientIdInput.trim()) payload.youtube_client_id = ytClientIdInput.trim();
+    if (ytClientSecretInput.trim()) payload.youtube_client_secret = ytClientSecretInput.trim();
+    if (metaAppIdInput.trim()) payload.meta_app_id = metaAppIdInput.trim();
+    if (metaAppSecretInput.trim()) payload.meta_app_secret = metaAppSecretInput.trim();
+    if (ttClientKeyInput.trim()) payload.tiktok_client_key = ttClientKeyInput.trim();
+    if (ttClientSecretInput.trim()) payload.tiktok_client_secret = ttClientSecretInput.trim();
+    if (Object.keys(payload).length === 0) {
+      setPubToast("Enter at least one App ID / Client Key & Secret first.");
+      return;
+    }
+    setPubBusy(true);
+    setPubToast(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/publish/config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setPubToast(data.error || "Could not save Master App keys.");
+      } else {
+        setYtClientIdInput("");
+        setYtClientSecretInput("");
+        setMetaAppIdInput("");
+        setMetaAppSecretInput("");
+        setTtClientKeyInput("");
+        setTtClientSecretInput("");
+        setPubShowKeys(false);
+        await refreshPublishHub();
+        setPubToast("✅ Saved Master Studio API keys locally in studio/.env!");
+      }
+    } catch (err) {
+      setPubToast(String(err));
+    } finally {
+      setPubBusy(false);
+    }
+  };
+
+  const connectRelayDrive = async () => {
+    setPubBusy(true);
+    setPubToast(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/relay/oauth/drive/start`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok || !data.ok || !data.auth_url) {
+        setPubToast(data.error || "Could not start Google Drive connection.");
+      } else {
+        window.open(data.auth_url, "_blank", "noopener,noreferrer");
+        setPubToast("Opened Google Drive sign-in — click Allow to auto-create LaCasa_France_Relay!");
+      }
+    } catch (err) {
+      setPubToast(String(err));
+    } finally {
+      setPubBusy(false);
+    }
+  };
+
+  const saveRelayFolder = async () => {
+    setPubBusy(true);
+    setPubToast(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/relay/folder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folder_id: relayFolderInput.trim() || null }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setPubToast(data.error || "Could not configure Drive folder.");
+      } else {
+        if (data.france_relay) setFranceRelay(data.france_relay);
+        if (data.drive_folder_id) setRelayFolderInput(data.drive_folder_id);
+        setPubToast("✅ Shared Drive relay folders (queue / results / stats) ready!");
+      }
+    } catch (err) {
+      setPubToast(String(err));
+    } finally {
+      setPubBusy(false);
+    }
+  };
+
+  const syncFranceRelay = async () => {
+    setPubBusy(true);
+    setPubToast("Syncing completed results & live stats from France...");
+    try {
+      const res = await fetch(`${API_BASE}/api/relay/sync`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setPubToast(data.error || "Sync failed.");
+      } else {
+        if (data.france_relay) setFranceRelay(data.france_relay);
+        setPubToast(
+          `✅ Synced! ${data.new_results || 0} new upload result(s)${data.stats_updated ? " + fresh live stats!" : "."}`
+        );
+      }
+    } catch (err) {
+      setPubToast(String(err));
+    } finally {
+      setPubBusy(false);
+    }
+  };
+
+  const exportFriendZip = async () => {
+    setPubBusy(true);
+    setPubToast("Building ready-to-send france-relay-bundle.zip...");
+    try {
+      const res = await fetch(`${API_BASE}/api/relay/export-zip`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setPubToast(data.error || "Export failed.");
+      } else {
+        if (data.france_relay) setFranceRelay(data.france_relay);
+        setPubToast(`✅ Built france-relay-bundle.zip (${data.size_kb} KB) — downloading now!`);
+        window.open(`${API_BASE}/api/relay/download-zip`, "_blank");
+      }
+    } catch (err) {
+      setPubToast(String(err));
+    } finally {
+      setPubBusy(false);
+    }
+  };
+
+  const toggleRelayPlatform = (plat: string) => {
+    setRelayPlatforms((prev) => {
+      const exists = prev.includes(plat);
+      const next = exists ? prev.filter((p) => p !== plat) : [...prev, plat];
+      return next.length > 0 ? next : prev;
+    });
+  };
+
+  const triggerFranceRelayQueue = async () => {
+    const chosenRel = pubVideoRelPath || (snapshot?.videos?.[0]?.rel_path ?? "");
+    if (!chosenRel) {
+      setPubToast("Select a rendered Short first.");
+      return;
+    }
+    const cleanTitle = pubTitle.trim();
+    if (!cleanTitle) {
+      setPubToast("Enter a video title before queuing for France.");
+      return;
+    }
+    if (pubScheduleOn && !pubScheduleAt.trim()) {
+      setPubToast("Pick a future date & time for scheduled publishing.");
+      return;
+    }
+    setPubBusy(true);
+    setPubToast(`Sending to France Drive queue (${relayPlatforms.map((p) => p.toUpperCase()).join(" · ")})...`);
+    setPubLastUrl(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/relay/queue`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel: selectedChannelSlug,
+          rel_path: chosenRel,
+          title: cleanTitle,
+          caption: pubCaption.trim() || null,
+          platforms: relayPlatforms,
+          privacy: pubScheduleOn ? "private" : pubPrivacy,
+          publish_at: pubScheduleOn ? pubScheduleAt : null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setPubToast(`⚠️ ${data.error || "Could not send to France queue"}`);
+      } else {
+        if (data.france_relay) setFranceRelay(data.france_relay);
+        setPubToast(`🇫🇷 Queued for France Relay! His PC will pick it up & publish automatically within ~20s.`);
+      }
+    } catch (err) {
+      setPubToast(String(err));
+    } finally {
+      setPubBusy(false);
     }
   };
 
@@ -1945,97 +2149,497 @@ export const App: React.FC = () => {
             {activeTab === "pub" ? (() => {
               const ytApp = pubHub?.apps?.youtube;
               const ytConfigured = Boolean(ytApp?.configured);
+              const metaConfigured = Boolean(franceRelay?.apps?.meta?.configured);
+              const ttConfigured = Boolean(franceRelay?.apps?.tiktok?.configured);
               const redirectUri = ytApp?.redirect_uri || "http://127.0.0.1:8787/api/publish/oauth/youtube/callback";
+              const driveRedirectUri = franceRelay?.redirect_uri || "http://127.0.0.1:8787/api/relay/oauth/drive/callback";
               const hubChannels = pubHub?.channels ?? [];
               const activeHubCh = hubChannels.find((c) => c.slug === selectedChannelSlug) ?? hubChannels[0];
               const activeYtConnected = Boolean(activeHubCh?.connections?.youtube?.connected);
               const allVideos = snapshot?.videos ?? [];
               const activeVideoVal = pubVideoRelPath || allVideos[0]?.rel_path || "";
+              const driveConnected = Boolean(franceRelay?.drive_connected);
+              const statsBySlug = franceRelay?.stats?.channels ?? {};
+              const activeChStats = statsBySlug[selectedChannelSlug];
 
               return (
                 <>
-                  {/* 1. CHANNEL API CONNECTIONS (1 App -> Unlimited Channels!) */}
-                  <div className="control-box">
-                    <div className="status-box-top">
-                      <span className="section-hdr" style={{ color: "#34d399" }}>
-                        ZERO-CHROME PUBLISH HUB
-                      </span>
-                      <span className={`pub-badge ${ytConfigured ? "ok" : ""}`}>
-                        {ytConfigured ? "YT APP OK" : "SETUP"}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 10.5, color: "#94a3b8", lineHeight: 1.4 }}>
-                      Connect each channel once — Python uploads directly via official APIs with <strong>0 Chrome windows</strong>.
-                    </div>
+                  {/* TOP MODE SWITCHER: 🇫🇷 FRANCE RELAY (ALL 4) | ⚡ LOCAL YT */}
+                  <div className="dispatch-tabs">
+                    <button
+                      type="button"
+                      className={`dispatch-tab ${pubMode === "france" ? "active" : ""}`}
+                      onClick={() => setPubMode("france")}
+                      title="2-Way Google Drive Queue + Auto-Stats Sync (YT / IG / FB / TT uploaded from France!)"
+                    >
+                      🇫🇷 FRANCE RELAY
+                    </button>
+                    <button
+                      type="button"
+                      className={`dispatch-tab ${pubMode === "local" ? "active" : ""}`}
+                      onClick={() => setPubMode("local")}
+                      title="Upload directly to YouTube from this PC via API"
+                    >
+                      ⚡ LOCAL YT
+                    </button>
+                  </div>
 
-                    {hubChannels.map((hc) => {
-                      const yt = hc.connections.youtube;
-                      return (
-                        <div key={hc.slug} className="pub-conn-card">
-                          <div className="pub-conn-head">
-                            <span className="pub-conn-title">{hc.display_name}</span>
-                            <span style={{ fontSize: 9.5, color: "#64748b" }}>{hc.handle}</span>
-                          </div>
-                          <div className="pub-plat-row">
-                            <span style={{ color: yt.connected ? "#6ee7b7" : "#cbd5e1" }}>
-                              {yt.connected
-                                ? `✅ YT: ${yt.account_name || hc.display_name}`
-                                : "YouTube Data API"}
-                            </span>
-                            {yt.connected ? (
+                  {pubMode === "france" ? (
+                    <>
+                      {/* 1. 2-WAY GOOGLE DRIVE BRIDGE & FRIEND ZIP EXPORTER */}
+                      <div className="control-box">
+                        <div className="status-box-top">
+                          <span className="section-hdr" style={{ color: "#34d399" }}>
+                            2-WAY FRANCE DRIVE RELAY
+                          </span>
+                          <span className={`pub-badge ${driveConnected ? "ok" : ""}`}>
+                            {driveConnected ? "DRIVE LIVE" : "CONNECT"}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 10.5, color: "#94a3b8", lineHeight: 1.4 }}>
+                          All 4 platforms (<strong>YT · IG · FB · TT</strong>) upload from France &amp; sync live views/stats back here automatically.
+                        </div>
+
+                        <div className="btn-row">
+                          <button
+                            type="button"
+                            className="px-btn cyan"
+                            style={{ flex: 1, fontSize: 7.5, padding: "6px 6px" }}
+                            disabled={pubBusy || !ytConfigured}
+                            onClick={connectRelayDrive}
+                            title={ytConfigured ? "Connect Google Drive to create the shared relay folder" : "Save your Google Client ID & Secret below first"}
+                          >
+                            {driveConnected ? "RECONNECT DRIVE" : "CONNECT DRIVE"}
+                          </button>
+                          <button
+                            type="button"
+                            className="px-btn"
+                            style={{ fontSize: 7.5, padding: "6px 7px", borderColor: "#10b981", color: "#6ee7b7" }}
+                            disabled={pubBusy || !driveConnected}
+                            onClick={syncFranceRelay}
+                            title="Pull upload results & fresh YT/IG/FB/TT stats from France now"
+                          >
+                            SYNC NOW
+                          </button>
+                        </div>
+
+                        {driveConnected ? (
+                          <>
+                            <div style={{ fontSize: 10, color: "#6ee7b7" }}>
+                              ✅ {franceRelay?.drive_email || "Google Drive Connected"}
+                              {franceRelay?.drive_folder_url ? (
+                                <>
+                                  {" · "}
+                                  <a href={franceRelay.drive_folder_url} target="_blank" rel="noreferrer" style={{ color: "#67e8f9" }}>
+                                    Open &amp; Share Folder ↗
+                                  </a>
+                                </>
+                              ) : null}
+                            </div>
+                            <div className="pub-uri-row">
+                              <input
+                                type="text"
+                                className="px-input"
+                                style={{ flex: 1, fontSize: 10 }}
+                                value={relayFolderInput}
+                                onChange={(e) => setRelayFolderInput(e.target.value)}
+                                placeholder="Drive Folder ID (auto-created)"
+                              />
                               <button
                                 type="button"
                                 className="px-btn"
-                                style={{ padding: "2px 6px", fontSize: 7.5, borderColor: "#475569", color: "#94a3b8" }}
+                                style={{ padding: "5px 7px", fontSize: 7.5 }}
                                 disabled={pubBusy}
-                                onClick={() => disconnectPlatform(hc.slug, "youtube")}
-                                title="Disconnect YouTube API token for this channel"
+                                onClick={saveRelayFolder}
                               >
-                                UNLINK
+                                SET
                               </button>
-                            ) : (
+                            </div>
+                          </>
+                        ) : null}
+
+                        <button
+                          type="button"
+                          className="px-btn amber"
+                          style={{ fontSize: 8, padding: "7px 8px" }}
+                          disabled={pubBusy}
+                          onClick={exportFriendZip}
+                          title="Generates france-relay-bundle.zip pre-filled with Master App keys & Drive Folder ID (zero Algeria tokens!)"
+                        >
+                          📦 EXPORT FRIEND ZIP (france-relay-bundle.zip)
+                        </button>
+                      </div>
+
+                      {/* 2. MASTER APP KEYS (1-TIME FOR ALL 4 PLATFORMS & ALL CHANNELS) */}
+                      <div className="control-box">
+                        <div className="status-box-top">
+                          <span className="section-hdr">MASTER APP KEYS (1-TIME)</span>
+                          <button
+                            type="button"
+                            className="px-btn"
+                            style={{ padding: "2px 6px", fontSize: 7.5 }}
+                            onClick={() => setPubShowKeys((v) => !v)}
+                          >
+                            {(!ytConfigured || pubShowKeys) ? "HIDE" : "EDIT"}
+                          </button>
+                        </div>
+                        <div className="compact-pill-row">
+                          <span className={`pub-badge ${ytConfigured ? "ok" : ""}`}>GOOGLE {ytConfigured ? "✓" : "○"}</span>
+                          <span className={`pub-badge ${metaConfigured ? "ok" : ""}`}>META IG/FB {metaConfigured ? "✓" : "○"}</span>
+                          <span className={`pub-badge ${ttConfigured ? "ok" : ""}`}>TIKTOK {ttConfigured ? "✓" : "○"}</span>
+                        </div>
+                        {(!ytConfigured || pubShowKeys) ? (
+                          <>
+                            <div className="field-label">Algeria Drive Redirect URI</div>
+                            <div className="pub-uri-row">
+                              <span className="pub-uri-code" title={driveRedirectUri}>{driveRedirectUri}</span>
                               <button
                                 type="button"
-                                className="px-btn cyan"
-                                style={{ padding: "3px 7px", fontSize: 7.5 }}
-                                disabled={pubBusy || !ytConfigured}
-                                onClick={() => connectYoutubeChannel(hc.slug)}
-                                title={ytConfigured ? "Connect this channel's YouTube account once" : "Paste your YouTube Master App keys below first"}
+                                className="px-btn"
+                                style={{ padding: "4px 6px", fontSize: 7.5 }}
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(driveRedirectUri).catch(() => {});
+                                  setPubToast("Copied Drive Redirect URI!");
+                                }}
                               >
-                                CONNECT YT
+                                COPY
                               </button>
-                            )}
-                          </div>
-                          <div className="compact-pill-row">
-                            <span className="pub-badge soon">IG · Stage 2</span>
-                            <span className="pub-badge soon">FB · Stage 2</span>
-                            <span className="pub-badge soon">TT · Stage 3</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* 2. ONE-TIME YOUTUBE MASTER APP KEYS (Auto-collapses once saved!) */}
-                  <div className="control-box">
-                    <div className="status-box-top">
-                      <span className="section-hdr">YOUTUBE MASTER APP (1-TIME)</span>
-                      <button
-                        type="button"
-                        className="px-btn"
-                        style={{ padding: "2px 6px", fontSize: 7.5 }}
-                        onClick={() => setPubShowKeys((v) => !v)}
-                      >
-                        {!ytConfigured || pubShowKeys ? "HIDE" : "EDIT"}
-                      </button>
-                    </div>
-                    {ytConfigured && !pubShowKeys ? (
-                      <div style={{ fontSize: 10, color: "#6ee7b7" }}>
-                        ✅ Saved locally in <code>studio/.env</code> ({ytApp?.client_id_masked})
+                            </div>
+                            <div className="field-label">Google Cloud (Drive + YouTube)</div>
+                            <input
+                              type="text"
+                              className="px-input"
+                              value={ytClientIdInput}
+                              onChange={(e) => setYtClientIdInput(e.target.value)}
+                              placeholder={ytConfigured ? "Google Client ID (saved — leave blank to keep)" : "Google OAuth Client ID"}
+                            />
+                            <input
+                              type="password"
+                              className="px-input"
+                              value={ytClientSecretInput}
+                              onChange={(e) => setYtClientSecretInput(e.target.value)}
+                              placeholder="Google OAuth Client Secret"
+                            />
+                            <div className="field-label">Meta Developer App (Instagram + Facebook)</div>
+                            <input
+                              type="text"
+                              className="px-input"
+                              value={metaAppIdInput}
+                              onChange={(e) => setMetaAppIdInput(e.target.value)}
+                              placeholder={metaConfigured ? "Meta App ID (saved)" : "Meta App ID"}
+                            />
+                            <input
+                              type="password"
+                              className="px-input"
+                              value={metaAppSecretInput}
+                              onChange={(e) => setMetaAppSecretInput(e.target.value)}
+                              placeholder="Meta App Secret"
+                            />
+                            <div className="field-label">TikTok Developer App (Drafts + Stats)</div>
+                            <input
+                              type="text"
+                              className="px-input"
+                              value={ttClientKeyInput}
+                              onChange={(e) => setTtClientKeyInput(e.target.value)}
+                              placeholder={ttConfigured ? "TikTok Client Key (saved)" : "TikTok Client Key"}
+                            />
+                            <input
+                              type="password"
+                              className="px-input"
+                              value={ttClientSecretInput}
+                              onChange={(e) => setTtClientSecretInput(e.target.value)}
+                              placeholder="TikTok Client Secret"
+                            />
+                            <button
+                              type="button"
+                              className="px-btn cyan"
+                              disabled={pubBusy}
+                              onClick={saveMasterApiKeys}
+                            >
+                              SAVE MASTER APP KEYS
+                            </button>
+                          </>
+                        ) : null}
                       </div>
-                    ) : (
-                      <>
-                        <div className="field-label">Redirect URI (paste in Google Cloud Console)</div>
+
+                      {/* 3. SEND SHORT TO FRANCE QUEUE (ALL 4 PLATFORMS) */}
+                      <div className="control-box">
+                        <div className="section-hdr" style={{ color: "#67e8f9" }}>
+                          SEND TO FRANCE QUEUE
+                        </div>
+
+                        {channelsList.length > 1 ? (
+                          <div className="compact-pill-row">
+                            {channelsList.map((c) => (
+                              <button
+                                key={c.slug}
+                                type="button"
+                                className={`compact-pill ${c.slug === selectedChannelSlug ? "active" : ""}`}
+                                onClick={() => selectChannel(c.slug)}
+                              >
+                                {c.display_name}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        <div className="field-label">Target Platforms (Uploaded From France)</div>
+                        <div className="compact-pill-row">
+                          {(["youtube", "instagram", "facebook", "tiktok"] as const).map((plat) => {
+                            const on = relayPlatforms.includes(plat);
+                            const lbl = plat === "youtube" ? "YT" : plat === "instagram" ? "IG" : plat === "facebook" ? "FB" : "TT";
+                            return (
+                              <button
+                                key={plat}
+                                type="button"
+                                className={`compact-pill ${on ? "sched-on" : ""}`}
+                                onClick={() => toggleRelayPlatform(plat)}
+                              >
+                                {on ? "✓ " : "+ "}
+                                {lbl}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="field-label">Rendered Short (.mp4)</div>
+                        <select
+                          className="px-select"
+                          value={activeVideoVal}
+                          onChange={(e) => setPubVideoRelPath(e.target.value)}
+                        >
+                          {allVideos.length === 0 ? (
+                            <option value="">No rendered Shorts yet</option>
+                          ) : (
+                            allVideos.map((v) => {
+                              const slug = v.channel || (v.rel_path.includes("/") ? v.rel_path.split("/")[0] : primarySlug);
+                              const chLbl = channelNameBySlug.get(slug) || slug;
+                              return (
+                                <option key={v.rel_path} value={v.rel_path}>
+                                  [{chLbl}] {v.name} ({v.size_mb} MB)
+                                </option>
+                              );
+                            })
+                          )}
+                        </select>
+
+                        <div className="field-label">Short Title</div>
+                        <input
+                          type="text"
+                          className="px-input"
+                          value={pubTitle}
+                          onChange={(e) => setPubTitle(e.target.value)}
+                          placeholder="Ranking Funniest Animal Fails"
+                        />
+
+                        <div className="field-label">Caption &amp; Hashtags (Optional)</div>
+                        <textarea
+                          className="chat-textarea"
+                          style={{ minHeight: 46 }}
+                          value={pubCaption}
+                          onChange={(e) => setPubCaption(e.target.value)}
+                          placeholder="Leave blank to auto-generate with channel hashtags..."
+                        />
+
+                        <div className="field-label">Mode</div>
+                        <div className="sched-modes">
+                          <button
+                            type="button"
+                            className={`sched-mode-btn ${!pubScheduleOn && pubPrivacy === "private" ? "active-drafts" : ""}`}
+                            onClick={() => {
+                              setPubScheduleOn(false);
+                              setPubPrivacy("private");
+                            }}
+                          >
+                            SAFE
+                            <br />
+                            DRAFT
+                          </button>
+                          <button
+                            type="button"
+                            className={`sched-mode-btn ${pubScheduleOn ? "active-semi" : ""}`}
+                            onClick={() => {
+                              setPubScheduleOn(true);
+                              setPubPrivacy("private");
+                            }}
+                          >
+                            SCHEDULE
+                            <br />
+                            LATER
+                          </button>
+                          <button
+                            type="button"
+                            className={`sched-mode-btn ${!pubScheduleOn && pubPrivacy === "public" ? "active-manual" : ""}`}
+                            style={!pubScheduleOn && pubPrivacy === "public" ? { borderColor: "#e11d48", color: "#fda4af" } : undefined}
+                            onClick={() => {
+                              setPubScheduleOn(false);
+                              setPubPrivacy("public");
+                            }}
+                          >
+                            PUBLISH
+                            <br />
+                            LIVE
+                          </button>
+                        </div>
+
+                        {pubScheduleOn ? (
+                          <input
+                            type="datetime-local"
+                            className="px-input"
+                            value={pubScheduleAt}
+                            onChange={(e) => setPubScheduleAt(e.target.value)}
+                          />
+                        ) : null}
+
+                        <button
+                          type="button"
+                          className="px-btn primary"
+                          disabled={pubBusy || !driveConnected || !activeVideoVal || !pubTitle.trim()}
+                          onClick={triggerFranceRelayQueue}
+                        >
+                          {pubBusy ? "SENDING TO DRIVE…" : "🇫🇷 SEND TO FRANCE QUEUE"}
+                        </button>
+
+                        {pubToast ? (
+                          <div className="rd-status-pill info" style={{ fontSize: 10, wordBreak: "break-word" }}>
+                            {pubToast}
+                          </div>
+                        ) : null}
+                      </div>
+
+                      {/* 4. LIVE MULTI-PLATFORM STATS FROM FRANCE (FEEDS HQ + BERLIN + /report!) */}
+                      <div className="control-box">
+                        <div className="status-box-top">
+                          <span className="section-hdr" style={{ color: "#fbbf24" }}>
+                            LIVE STATS FROM FRANCE
+                          </span>
+                          <span style={{ fontSize: 9, color: "#64748b" }}>
+                            {franceRelay?.stats?.updated_at ? franceRelay.stats.updated_at.slice(5, 16).replace("T", " ") : "waiting"}
+                          </span>
+                        </div>
+                        {activeChStats?.summary ? (
+                          <>
+                            <div className="pub-conn-card">
+                              <div className="pub-conn-head">
+                                <span className="pub-conn-title">{activeChStats.display_name}</span>
+                                <span style={{ fontSize: 10, color: "#6ee7b7" }}>
+                                  {activeChStats.summary.total_followers.toLocaleString()} fol · {activeChStats.summary.total_views.toLocaleString()} views
+                                </span>
+                              </div>
+                              <div className="compact-pill-row">
+                                {Object.entries(activeChStats.platforms || {}).map(([pn, pd]) =>
+                                  pd?.ok ? (
+                                    <span key={pn} className="pub-badge ok">
+                                      {pn.toUpperCase()}: {(pd.subscribers ?? pd.followers ?? 0).toLocaleString()}
+                                    </span>
+                                  ) : null
+                                )}
+                              </div>
+                            </div>
+                            {(activeChStats.summary.top_videos || []).slice(0, 3).map((tv, idx) => (
+                              <div key={`${tv.platform}-${tv.id || idx}`} className="pub-history-item">
+                                <div className="pub-conn-head">
+                                  <strong style={{ color: "#fde68a" }}>
+                                    [{tv.platform.toUpperCase()}] {tv.views.toLocaleString()} views
+                                  </strong>
+                                  {tv.likes ? <span style={{ color: "#94a3b8" }}>♥ {tv.likes.toLocaleString()}</span> : null}
+                                </div>
+                                <span style={{ color: "#cbd5e1" }}>{tv.title}</span>
+                              </div>
+                            ))}
+                          </>
+                        ) : (
+                          <div style={{ fontSize: 10.5, color: "#94a3b8", lineHeight: 1.4 }}>
+                            Once your friend runs <code>start-france-relay.bat</code> in France, live views, followers &amp; top videos across YT, IG, FB &amp; TikTok sync right here (and into Berlin &amp; <code>/report</code>) automatically!
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 5. FRANCE RELAY QUEUE & RESULTS */}
+                      {(franceRelay?.queued_jobs?.length || franceRelay?.results?.length) ? (
+                        <div className="control-box">
+                          <div className="section-hdr">FRANCE QUEUE &amp; RESULTS</div>
+                          {(franceRelay?.results ?? []).slice(0, 5).map((r) => (
+                            <div key={r.job_id} className={`pub-history-item ${r.ok ? "" : "err"}`}>
+                              <div className="pub-conn-head">
+                                <strong style={{ color: "#e2e8f0" }}>{r.display_name}</strong>
+                                <span style={{ color: r.ok ? "#6ee7b7" : "#fda4af" }}>{r.ok ? "UPLOADED 🇫🇷" : "PARTIAL"}</span>
+                              </div>
+                              <div style={{ color: "#cbd5e1" }}>{r.title}</div>
+                              <div className="compact-pill-row" style={{ marginTop: 3 }}>
+                                {(r.results || []).map((it) => (
+                                  <span key={it.platform} className={`pub-badge ${it.ok ? "ok" : ""}`}>
+                                    {it.ok ? "✅" : "⚠️"} {it.platform.toUpperCase()}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                          {(franceRelay?.queued_jobs ?? [])
+                            .filter((q) => q.status === "queued_for_france")
+                            .slice(0, 4)
+                            .map((q) => (
+                              <div key={q.job_id} className="pub-history-item" style={{ borderLeftColor: "#38bdf8" }}>
+                                <div className="pub-conn-head">
+                                  <strong style={{ color: "#e2e8f0" }}>{q.display_name}</strong>
+                                  <span style={{ color: "#67e8f9" }}>IN DRIVE QUEUE</span>
+                                </div>
+                                <div style={{ color: "#cbd5e1" }}>{q.title}</div>
+                              </div>
+                            ))}
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      {/* LOCAL DIRECT YOUTUBE MODE */}
+                      <div className="control-box">
+                        <div className="status-box-top">
+                          <span className="section-hdr" style={{ color: "#34d399" }}>
+                            LOCAL YOUTUBE API (0 CHROME)
+                          </span>
+                          <span className={`pub-badge ${ytConfigured ? "ok" : ""}`}>
+                            {ytConfigured ? "YT APP OK" : "SETUP"}
+                          </span>
+                        </div>
+                        {hubChannels.map((hc) => {
+                          const yt = hc.connections.youtube;
+                          return (
+                            <div key={hc.slug} className="pub-conn-card">
+                              <div className="pub-conn-head">
+                                <span className="pub-conn-title">{hc.display_name}</span>
+                                <span style={{ fontSize: 9.5, color: "#64748b" }}>{hc.handle}</span>
+                              </div>
+                              <div className="pub-plat-row">
+                                <span style={{ color: yt.connected ? "#6ee7b7" : "#cbd5e1" }}>
+                                  {yt.connected ? `✅ YT: ${yt.account_name || hc.display_name}` : "YouTube Data API"}
+                                </span>
+                                {yt.connected ? (
+                                  <button
+                                    type="button"
+                                    className="px-btn"
+                                    style={{ padding: "2px 6px", fontSize: 7.5, borderColor: "#475569", color: "#94a3b8" }}
+                                    disabled={pubBusy}
+                                    onClick={() => disconnectPlatform(hc.slug, "youtube")}
+                                  >
+                                    UNLINK
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="px-btn cyan"
+                                    style={{ padding: "3px 7px", fontSize: 7.5 }}
+                                    disabled={pubBusy || !ytConfigured}
+                                    onClick={() => connectYoutubeChannel(hc.slug)}
+                                  >
+                                    CONNECT YT
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                        <div className="field-label">Local YouTube Redirect URI</div>
                         <div className="pub-uri-row">
                           <span className="pub-uri-code" title={redirectUri}>{redirectUri}</span>
                           <button
@@ -2044,214 +2648,80 @@ export const App: React.FC = () => {
                             style={{ padding: "4px 6px", fontSize: 7.5 }}
                             onClick={() => {
                               navigator.clipboard?.writeText(redirectUri).catch(() => {});
-                              setPubToast("Copied Redirect URI to clipboard!");
+                              setPubToast("Copied YouTube Redirect URI!");
                             }}
                           >
                             COPY
                           </button>
                         </div>
+                      </div>
+
+                      <div className="control-box">
+                        <div className="section-hdr" style={{ color: "#67e8f9" }}>
+                          DIRECT LOCAL YOUTUBE UPLOAD
+                        </div>
+                        {channelsList.length > 1 ? (
+                          <div className="compact-pill-row">
+                            {channelsList.map((c) => (
+                              <button
+                                key={c.slug}
+                                type="button"
+                                className={`compact-pill ${c.slug === selectedChannelSlug ? "active" : ""}`}
+                                onClick={() => selectChannel(c.slug)}
+                              >
+                                {c.display_name}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                        <select
+                          className="px-select"
+                          value={activeVideoVal}
+                          onChange={(e) => setPubVideoRelPath(e.target.value)}
+                        >
+                          {allVideos.map((v) => (
+                            <option key={v.rel_path} value={v.rel_path}>
+                              {v.name} ({v.size_mb} MB)
+                            </option>
+                          ))}
+                        </select>
                         <input
                           type="text"
                           className="px-input"
-                          value={ytClientIdInput}
-                          onChange={(e) => setYtClientIdInput(e.target.value)}
-                          placeholder="Google OAuth Client ID (...apps.googleusercontent.com)"
+                          value={pubTitle}
+                          onChange={(e) => setPubTitle(e.target.value)}
+                          placeholder="Ranking Funniest Animal Fails"
                         />
-                        <input
-                          type="password"
-                          className="px-input"
-                          value={ytClientSecretInput}
-                          onChange={(e) => setYtClientSecretInput(e.target.value)}
-                          placeholder="Google OAuth Client Secret"
+                        <textarea
+                          className="chat-textarea"
+                          style={{ minHeight: 46 }}
+                          value={pubCaption}
+                          onChange={(e) => setPubCaption(e.target.value)}
+                          placeholder="Optional caption & hashtags..."
                         />
                         <button
                           type="button"
-                          className="px-btn cyan"
-                          disabled={pubBusy || !ytClientIdInput.trim() || !ytClientSecretInput.trim()}
-                          onClick={saveYoutubeKeys}
+                          className="px-btn primary"
+                          disabled={pubBusy || !activeYtConnected || !activeVideoVal || !pubTitle.trim()}
+                          onClick={triggerDirectPublish}
                         >
-                          SAVE YOUTUBE APP KEYS
+                          {pubBusy ? "UPLOADING VIA API…" : "UPLOAD TO YOUTUBE (0 CHROME)"}
                         </button>
-                      </>
-                    )}
-                  </div>
-
-                  {/* 3. DIRECT ZERO-CHROME UPLOADER */}
-                  <div className="control-box">
-                    <div className="section-hdr" style={{ color: "#67e8f9" }}>
-                      DIRECT API UPLOAD (0 CHROME)
-                    </div>
-
-                    {channelsList.length > 1 ? (
-                      <div className="compact-pill-row">
-                        {channelsList.map((c) => (
-                          <button
-                            key={c.slug}
-                            type="button"
-                            className={`compact-pill ${c.slug === selectedChannelSlug ? "active" : ""}`}
-                            onClick={() => selectChannel(c.slug)}
-                          >
-                            {c.display_name}
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
-
-                    <div className="field-label">Rendered Short (.mp4)</div>
-                    <select
-                      className="px-select"
-                      value={activeVideoVal}
-                      onChange={(e) => setPubVideoRelPath(e.target.value)}
-                    >
-                      {allVideos.length === 0 ? (
-                        <option value="">No rendered Shorts yet</option>
-                      ) : (
-                        allVideos.map((v) => {
-                          const slug = v.channel || (v.rel_path.includes("/") ? v.rel_path.split("/")[0] : primarySlug);
-                          const chLbl = channelNameBySlug.get(slug) || slug;
-                          return (
-                            <option key={v.rel_path} value={v.rel_path}>
-                              [{chLbl}] {v.name} ({v.size_mb} MB)
-                            </option>
-                          );
-                        })
-                      )}
-                    </select>
-
-                    <div className="field-label">Short Title (#shorts added automatically)</div>
-                    <input
-                      type="text"
-                      className="px-input"
-                      value={pubTitle}
-                      onChange={(e) => setPubTitle(e.target.value)}
-                      placeholder="Ranking Funniest Animal Fails"
-                    />
-
-                    <div className="field-label">Caption &amp; Hashtags (Optional)</div>
-                    <textarea
-                      className="chat-textarea"
-                      style={{ minHeight: 48 }}
-                      value={pubCaption}
-                      onChange={(e) => setPubCaption(e.target.value)}
-                      placeholder="Leave blank to auto-generate with channel hashtags..."
-                    />
-
-                    <div className="field-label">Publish Mode</div>
-                    <div className="sched-modes">
-                      <button
-                        type="button"
-                        className={`sched-mode-btn ${!pubScheduleOn && pubPrivacy === "private" ? "active-drafts" : ""}`}
-                        onClick={() => {
-                          setPubScheduleOn(false);
-                          setPubPrivacy("private");
-                        }}
-                      >
-                        PRIVATE
-                        <br />
-                        DRAFT
-                      </button>
-                      <button
-                        type="button"
-                        className={`sched-mode-btn ${pubScheduleOn ? "active-semi" : ""}`}
-                        onClick={() => {
-                          setPubScheduleOn(true);
-                          setPubPrivacy("private");
-                        }}
-                      >
-                        SCHEDULE
-                        <br />
-                        LATER
-                      </button>
-                      <button
-                        type="button"
-                        className={`sched-mode-btn ${!pubScheduleOn && pubPrivacy === "public" ? "active-manual" : ""}`}
-                        style={!pubScheduleOn && pubPrivacy === "public" ? { borderColor: "#e11d48", color: "#fda4af" } : undefined}
-                        onClick={() => {
-                          setPubScheduleOn(false);
-                          setPubPrivacy("public");
-                        }}
-                      >
-                        PUBLIC
-                        <br />
-                        LIVE
-                      </button>
-                    </div>
-
-                    {pubScheduleOn ? (
-                      <>
-                        <div className="field-label">Local Publish Date &amp; Time</div>
-                        <input
-                          type="datetime-local"
-                          className="px-input"
-                          value={pubScheduleAt}
-                          onChange={(e) => setPubScheduleAt(e.target.value)}
-                        />
-                      </>
-                    ) : null}
-
-                    <button
-                      type="button"
-                      className="px-btn primary"
-                      disabled={pubBusy || !activeYtConnected || !activeVideoVal || !pubTitle.trim()}
-                      onClick={triggerDirectPublish}
-                      title={
-                        activeYtConnected
-                          ? "Upload directly to YouTube via Python Data API v3 (0 Chrome windows)"
-                          : "Connect this channel's YouTube account above first"
-                      }
-                    >
-                      {pubBusy
-                        ? "UPLOADING VIA API…"
-                        : pubScheduleOn
-                        ? "SCHEDULE TO YOUTUBE (0 CHROME)"
-                        : pubPrivacy === "private"
-                        ? "UPLOAD PRIVATE DRAFT (0 CHROME)"
-                        : "PUBLISH LIVE TO YOUTUBE (0 CHROME)"}
-                    </button>
-
-                    {!activeYtConnected ? (
-                      <div style={{ fontSize: 10, color: "#fbbf24" }}>
-                        Connect YouTube for {selectedChannel?.display_name || selectedChannelSlug} above to enable 0-Chrome uploads.
-                      </div>
-                    ) : null}
-
-                    {pubToast ? (
-                      <div className="rd-status-pill info" style={{ fontSize: 10, wordBreak: "break-word" }}>
-                        {pubToast}
-                        {pubLastUrl ? (
-                          <div style={{ marginTop: 4 }}>
-                            <a href={pubLastUrl} target="_blank" rel="noreferrer" style={{ color: "#6ee7b7" }}>
-                              ▶ Open on YouTube
-                            </a>
+                        {pubToast ? (
+                          <div className="rd-status-pill info" style={{ fontSize: 10, wordBreak: "break-word" }}>
+                            {pubToast}
+                            {pubLastUrl ? (
+                              <div style={{ marginTop: 4 }}>
+                                <a href={pubLastUrl} target="_blank" rel="noreferrer" style={{ color: "#6ee7b7" }}>
+                                  ▶ Open on YouTube
+                                </a>
+                              </div>
+                            ) : null}
                           </div>
                         ) : null}
                       </div>
-                    ) : null}
-                  </div>
-
-                  {/* 4. RECENT API & DRAFT UPLOADS */}
-                  {(snapshot?.recent_uploads ?? []).length > 0 ? (
-                    <div className="control-box">
-                      <div className="section-hdr">RECENT UPLOADS</div>
-                      {(snapshot?.recent_uploads ?? []).slice(0, 6).map((u, idx) => (
-                        <div key={`${u.job_id}-${u.platform}-${idx}`} className={`pub-history-item ${u.status === "ok" ? "" : "err"}`}>
-                          <div className="pub-conn-head">
-                            <strong style={{ color: "#e2e8f0" }}>
-                              {u.platform.toUpperCase()} • {u.mode || u.status}
-                            </strong>
-                            <span style={{ color: u.status === "ok" ? "#6ee7b7" : "#fda4af" }}>{u.status}</span>
-                          </div>
-                          {u.post_url ? (
-                            <a href={u.post_url} target="_blank" rel="noreferrer" style={{ color: "#67e8f9", wordBreak: "break-all" }}>
-                              {u.post_url}
-                            </a>
-                          ) : u.error ? (
-                            <span style={{ color: "#fda4af" }}>{u.error.slice(0, 120)}</span>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
+                    </>
+                  )}
                 </>
               );
             })() : null}

@@ -60,6 +60,15 @@ from scheduler import (  # noqa: E402
     stop_active_scheduled_run,
 )
 from publisher_agent import run_publisher  # noqa: E402
+from relay_bridge import (  # noqa: E402
+    complete_relay_drive_oauth,
+    export_friend_relay_zip,
+    get_france_relay_snapshot,
+    queue_video_for_france,
+    setup_relay_folder,
+    start_relay_drive_oauth,
+    sync_from_france,
+)
 from social_api import (  # noqa: E402
     build_youtube_auth_url,
     complete_youtube_oauth,
@@ -319,6 +328,7 @@ def build_full_snapshot() -> dict[str, Any]:
         "meeting": _load_latest_meeting_if_idle(),
         "scheduler": get_scheduler_snapshot(),
         "publish_hub": get_publish_hub_status(),
+        "france_relay": get_france_relay_snapshot(),
     }
 
 
@@ -397,6 +407,21 @@ async def scheduler_tick_loop() -> None:
         await asyncio.sleep(30)
 
 
+async def france_relay_sync_loop() -> None:
+    """Quiet background sync pulling completed France upload results & live stats from Drive every 90s."""
+    await asyncio.sleep(12)
+    while True:
+        try:
+            snap = get_france_relay_snapshot()
+            if snap.get("drive_connected") and snap.get("drive_folder_id"):
+                res = await asyncio.to_thread(sync_from_france)
+                if res.get("ok") and (res.get("new_results") or res.get("stats_updated")):
+                    await ws_manager.broadcast(build_full_snapshot())
+        except Exception:
+            pass
+        await asyncio.sleep(90)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global telegram_bot_proc
@@ -406,6 +431,7 @@ async def lifespan(_app: FastAPI):
         pass
     task = asyncio.create_task(tail_events_loop())
     sched_task = asyncio.create_task(scheduler_tick_loop())
+    relay_task = asyncio.create_task(france_relay_sync_loop())
     if _has_telegram_token():
         bot_script = AGENTS_DIR / "telegram_bot.py"
         if bot_script.exists():
@@ -415,6 +441,7 @@ async def lifespan(_app: FastAPI):
     finally:
         task.cancel()
         sched_task.cancel()
+        relay_task.cancel()
         if telegram_bot_proc is not None and telegram_bot_proc.poll() is None:
             telegram_bot_proc.terminate()
 
@@ -537,6 +564,21 @@ class DirectPublishRequest(BaseModel):
     privacy: str = "private"  # private | unlisted | public
     publish_at: str | None = None
     api_only: bool = True
+
+
+class RelayFolderRequest(BaseModel):
+    folder_id: str | None = None
+
+
+class RelayQueueRequest(BaseModel):
+    channel: str = Field(default_factory=get_default_channel_slug)
+    rel_path: str
+    title: str
+    caption: str | None = None
+    hashtags: list[str] | None = None
+    platforms: list[str] = Field(default_factory=lambda: ["youtube", "instagram", "facebook", "tiktok"])
+    privacy: str = "private"
+    publish_at: str | None = None
 
 
 def _resolve_output_video(rel_path: str, require_mp4: bool = False) -> Path:
@@ -1208,6 +1250,123 @@ async def api_publish_direct(req: DirectPublishRequest) -> JSONResponse:
         return JSONResponse({**res, "exit_code": rc}, status_code=200 if res.get("ok") else 400)
     except Exception as exc:
         return JSONResponse({"ok": False, "error": str(exc)[:350]}, status_code=500)
+
+
+# ---------------------------------------------------------------------------
+# 2-Way France Publisher Relay & Auto-Stats Routes (Google Drive Bridge)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/relay/status")
+async def api_relay_status(request: Request) -> dict[str, Any]:
+    base = str(request.base_url).rstrip("/")
+    return get_france_relay_snapshot(base)
+
+
+@app.post("/api/relay/oauth/drive/start")
+async def api_relay_drive_start(request: Request) -> JSONResponse:
+    base = str(request.base_url).rstrip("/")
+    if "://localhost:" in base:
+        base = base.replace("://localhost:", "://127.0.0.1:")
+    redirect_uri = f"{base}/api/relay/oauth/drive/callback"
+    try:
+        data = start_relay_drive_oauth(redirect_uri)
+        return JSONResponse({"ok": True, **data})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+@app.get("/api/relay/oauth/drive/callback")
+async def api_relay_drive_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
+    if error:
+        return _oauth_result_html(False, "Google Drive Connection Cancelled", f"Google returned: {error}")
+    if not code or not state:
+        return _oauth_result_html(False, "Missing OAuth Parameters", "Click Connect Drive again from your 3D HQ PUB tab.")
+    base = str(request.base_url).rstrip("/")
+    if "://localhost:" in base:
+        base = base.replace("://localhost:", "://127.0.0.1:")
+    redirect_uri = f"{base}/api/relay/oauth/drive/callback"
+    try:
+        res = await asyncio.to_thread(complete_relay_drive_oauth, code, state, redirect_uri)
+        await ws_manager.broadcast(build_full_snapshot())
+        extra = f" Auto-created shared folder ID: {res['drive_folder_id']}" if res.get("drive_folder_id") else ""
+        return _oauth_result_html(
+            True,
+            f"Google Drive Connected ({res.get('email') or 'OK'})!",
+            f"2-Way France Relay Drive queue is ready.{extra} Share that folder with your friend's Gmail, then export the Friend ZIP!",
+        )
+    except Exception as exc:
+        return _oauth_result_html(False, "Google Drive Connection Failed", str(exc)[:300])
+
+
+@app.post("/api/relay/folder")
+async def api_relay_folder(req: RelayFolderRequest | None = None) -> JSONResponse:
+    try:
+        res = await asyncio.to_thread(setup_relay_folder, req.folder_id if req else None)
+        await ws_manager.broadcast(build_full_snapshot())
+        return JSONResponse({**res, "france_relay": get_france_relay_snapshot()})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)[:300]}, status_code=400)
+
+
+@app.post("/api/relay/queue")
+async def api_relay_queue(req: RelayQueueRequest) -> JSONResponse:
+    target = _resolve_output_video(req.rel_path, require_mp4=True)
+    clean_title = (req.title or target.stem).strip()
+    if not clean_title:
+        return JSONResponse({"ok": False, "error": "Enter a video title first."}, status_code=400)
+    if not req.platforms:
+        return JSONResponse({"ok": False, "error": "Select at least one platform (YT / IG / FB / TT)."}, status_code=400)
+    try:
+        res = await asyncio.to_thread(
+            queue_video_for_france,
+            req.channel,
+            target,
+            clean_title,
+            caption=req.caption,
+            hashtags=req.hashtags,
+            platforms=req.platforms,
+            privacy=req.privacy,
+            publish_at=req.publish_at,
+        )
+        await ws_manager.broadcast(build_full_snapshot())
+        return JSONResponse({**res, "france_relay": get_france_relay_snapshot()})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)[:350]}, status_code=400)
+
+
+@app.post("/api/relay/sync")
+async def api_relay_sync() -> JSONResponse:
+    try:
+        res = await asyncio.to_thread(sync_from_france)
+        await ws_manager.broadcast(build_full_snapshot())
+        return JSONResponse({**res, "france_relay": get_france_relay_snapshot()})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)[:300]}, status_code=400)
+
+
+@app.post("/api/relay/export-zip")
+async def api_relay_export_zip() -> JSONResponse:
+    try:
+        res = await asyncio.to_thread(export_friend_relay_zip)
+        await ws_manager.broadcast(build_full_snapshot())
+        return JSONResponse({**res, "download_url": "/api/relay/download-zip", "france_relay": get_france_relay_snapshot()})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)[:300]}, status_code=400)
+
+
+@app.get("/api/relay/download-zip")
+async def api_relay_download_zip():
+    zpath = (OUTPUT_DIR / "france-relay-bundle.zip").resolve()
+    if not zpath.is_file():
+        export_friend_relay_zip()
+    if not zpath.is_file():
+        raise HTTPException(status_code=404, detail="France Relay ZIP not generated yet.")
+    return FileResponse(str(zpath), media_type="application/zip", filename="france-relay-bundle.zip")
 
 
 @app.websocket("/ws")

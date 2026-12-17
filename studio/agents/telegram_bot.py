@@ -796,6 +796,16 @@ def _generate_executive_report(hq: HQClient) -> tuple[str, Path | None, str]:
     if not videos:
         lines.append("  (No rendered videos yet)")
 
+    try:
+        from relay_bridge import get_latest_france_stats_summary
+
+        fr_stats = get_latest_france_stats_summary()
+        if fr_stats:
+            lines.append("")
+            lines.append("🇫🇷 " + fr_stats)
+    except Exception:
+        pass
+
     summary_text = "\n".join(lines)
 
     # Generate crisp PDF report via reportlab (if installed)

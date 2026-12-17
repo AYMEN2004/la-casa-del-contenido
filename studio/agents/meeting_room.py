@@ -191,13 +191,22 @@ def _build_strategy_brief(
     has_custom_hook: bool,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run Berlin's real onboarded strategy session; fall back cleanly to build_creative_brief if unavailable."""
+    enriched_agenda = agenda
+    try:
+        from relay_bridge import get_latest_france_stats_summary
+
+        stats_note = get_latest_france_stats_summary(ch["slug"])
+        if stats_note:
+            enriched_agenda = f"{agenda}\n\n{stats_note}" if agenda else stats_note
+    except Exception:
+        pass
     try:
         sp = berlin_plan_strategy_meeting(
             ch["display_name"],
             ch["handle"],
             channel_slug=ch["slug"],
             channel_niche=ch.get("niche"),
-            agenda=agenda,
+            agenda=enriched_agenda,
             past_titles=real["past_titles"],
             recent_rejections=real["recent_rejections"],
             vidiq_keywords=real["vidiq_keywords"],

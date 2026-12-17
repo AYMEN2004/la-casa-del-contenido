@@ -1,0 +1,28 @@
+{
+  "relay_name": "La Casa del Contenido — France Publisher Relay",
+  "host": "127.0.0.1",
+  "port": 8790,
+  "poll_interval_sec": 20,
+  "stats_interval_min": 180,
+  "drive_folder_id": "",
+  "google_client_id": "",
+  "google_client_secret": "",
+  "meta_app_id": "",
+  "meta_app_secret": "",
+  "tiktok_client_key": "",
+  "tiktok_client_secret": "",
+  "tiktok_direct_post": false,
+  "telegram_bot_token": "",
+  "telegram_chat_id": "",
+  "telegram_thread_id": null,
+  "channels": [
+    {
+      "slug": "channel1",
+      "display_name": "Channel 01",
+      "handle": "@Channel01",
+      "niche": "Funny Viral Shorts",
+      "category_id": "15",
+      "hashtags": ["#shorts", "#viral"]
+    }
+  ]
+}

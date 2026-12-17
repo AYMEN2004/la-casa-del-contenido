@@ -165,6 +165,89 @@ export interface StudioSnapshot {
   meeting?: MeetingState;
   scheduler?: SchedulerSnapshot;
   publish_hub?: PublishHubSnapshot;
+  france_relay?: FranceRelaySnapshot;
+}
+
+export interface FranceRelayChannelStats {
+  slug: string;
+  display_name: string;
+  handle?: string;
+  platforms: Record<
+    string,
+    {
+      ok: boolean;
+      account_name?: string;
+      subscribers?: number;
+      followers?: number;
+      total_views?: number;
+      video_count?: number;
+      error?: string;
+    }
+  >;
+  summary?: {
+    total_followers: number;
+    total_views: number;
+    top_videos: Array<{
+      id?: string;
+      platform: string;
+      title: string;
+      views: number;
+      likes?: number;
+      url?: string;
+    }>;
+  };
+}
+
+export interface FranceRelaySnapshot {
+  ok: boolean;
+  drive_connected: boolean;
+  drive_email?: string;
+  drive_folder_id: string;
+  drive_folder_url: string;
+  redirect_uri: string;
+  friend_redirect_uris: {
+    google_drive: string;
+    youtube: string;
+    meta: string;
+    tiktok: string;
+  };
+  apps: {
+    google: { configured: boolean; masked: string };
+    meta: { configured: boolean; masked: string };
+    tiktok: { configured: boolean; masked: string };
+  };
+  queued_jobs: Array<{
+    job_id: string;
+    channel: string;
+    display_name: string;
+    title: string;
+    platforms: string[];
+    privacy: string;
+    status: string;
+    queued_at?: string;
+    finished_at?: string;
+  }>;
+  results: Array<{
+    job_id: string;
+    channel: string;
+    display_name: string;
+    title: string;
+    ok: boolean;
+    finished_at?: string;
+    results: Array<{
+      ok: boolean;
+      platform: string;
+      mode?: string;
+      post_url?: string;
+      error?: string;
+    }>;
+  }>;
+  last_sync_at?: string | null;
+  last_bundle_path?: string | null;
+  stats?: {
+    updated_at?: string;
+    channels?: Record<string, FranceRelayChannelStats>;
+  };
 }
 
 export interface PublishChannelConnection {

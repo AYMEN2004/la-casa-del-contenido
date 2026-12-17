@@ -9,6 +9,12 @@ studio/.env
 *.env.local
 studio/config/channels.json
 open-*-login.bat
+france-relay/relay_config.json
+france-relay/tokens/
+france-relay/state/
+france-relay/tmp/
+france-relay/logs/
+*.zip
 
 # 2. Chrome Profiles & Browser Sessions
 profiles/
