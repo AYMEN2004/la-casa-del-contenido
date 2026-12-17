@@ -703,6 +703,26 @@ class StudioBus:
 
 
 DEPARTMENT_SUBAGENTS: dict[str, list[dict[str, str]]] = {
+    "strategy": [
+        {
+            "agent_id": "strat-trend-worker",
+            "name": "LUKE-TREND",
+            "subtitle": "Last 30 Days Trend Hunter",
+            "parent_dept": "strategy",
+            "station": "strategy_sub_1",
+            "accent": "#f59e0b",
+            "avatar_type": "sub_strat",
+        },
+        {
+            "agent_id": "strat-ig-worker",
+            "name": "LUKE-IG",
+            "subtitle": "IG Hook, Caption & Humanizer QA",
+            "parent_dept": "strategy",
+            "station": "strategy_sub_2",
+            "accent": "#fbbf24",
+            "avatar_type": "sub_strat",
+        },
+    ],
     "scouting": [
         {
             "agent_id": "scout-tt-worker",

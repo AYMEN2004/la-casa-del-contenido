@@ -23,7 +23,9 @@ export interface StationCoord {
 export const STATION_COORDS: Record<string, StationCoord> = {
   // Executive & Creative Labs (North Wing)
   ceo_desk: { x: -12.9, z: -9.15, facingY: 0, seated: true, activity: "work" },
-  advisor_desk: { x: -5.4, z: -9.15, facingY: 0, seated: true, activity: "work" },
+  advisor_desk: { x: -5.4, z: -10.45, facingY: 0, seated: true, activity: "work" },
+  strategy_sub_1: { x: -7.35, z: -7.2, facingY: 0, seated: true, activity: "work" },
+  strategy_sub_2: { x: -3.45, z: -7.2, facingY: 0, seated: true, activity: "work" },
   flow_studio: { x: 12.6, z: -9.15, facingY: 0, seated: true, activity: "work" },
 
   // Dedicated Scouting Department (SIMO + SIMO-TT + SIMO-DL)
@@ -507,14 +509,21 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
   scene.add(advBoardFrame, advBoardMesh);
 
   const advSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.2, 0.68),
-    new THREE.MeshBasicMaterial({ map: makeSignTex("LUKE — ADVISOR", "LIVE ANALYTICS", "#f59e0b") })
+    new THREE.PlaneGeometry(3.4, 0.68),
+    new THREE.MeshBasicMaterial({ map: makeSignTex("STRAT DEPT • LUKE", "TREND • IG • HUMAN", "#f59e0b") })
   );
   advSign.position.set(-5.4, 4.42, -12.5);
   scene.add(advSign);
 
-  scene.add(makeDesk(-5.4, -7.8, Math.PI, "#3f2e21", boards.advisorTex, false));
-  scene.add(makeOfficeChair(-5.4, -9.15, 0, "#92400e"));
+  // Luke Lead Desk + 2 Specialist Strategy Sub-Agent Workstations (LUKE-TREND & LUKE-IG)
+  scene.add(
+    makeDesk(-5.4, -9.2, Math.PI, "#3f2e21", boards.advisorTex, true),
+    makeOfficeChair(-5.4, -10.45, 0, "#92400e"),
+    makeDesk(-7.35, -6.05, Math.PI, "#2f241c", makeScreenTex("radar"), false),
+    makeOfficeChair(-7.35, -7.2, 0, "#b45309"),
+    makeDesk(-3.45, -6.05, Math.PI, "#2f241c", boards.advisorTex, false),
+    makeOfficeChair(-3.45, -7.2, 0, "#d97706")
+  );
 
   const divAdvMeet = glassPane(0.1, 2.5, 7.2, "#38bdf8", 0.16);
   divAdvMeet.position.set(-1.6, 1.45, -8.7);

@@ -128,6 +128,15 @@ export function buildVoxelCharacter(avatarType: AvatarType | string, accentHex: 
       beard: "#2b1d15",
       goggles: "#84cc16", // Glowing lime engineering HUD visor
     },
+    sub_strat: {
+      skin: "#eac2a2",
+      hair: "#271b14",
+      jacket: "#b45309", // Strategy squad amber-gold blazer
+      shirt: "#fef3c7",
+      pants: "#111827",
+      shoes: "#090d16",
+      glasses: true,
+    },
     sub_scout: {
       skin: "#e2b898",
       hair: "#1e293b",

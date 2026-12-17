@@ -1440,6 +1440,7 @@ export const App: React.FC = () => {
             [
               ["overview", "CAMPUS"],
               ["professor", "EXEC"],
+              ["strategy", "STRAT"],
               ["meeting", "MEET"],
               ["scout", "SCOUT"],
               ["edit", "EDIT"],

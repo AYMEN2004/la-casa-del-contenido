@@ -223,8 +223,18 @@ def build_manual_brief(ch: dict[str, Any], manual_spec: dict[str, Any]) -> dict[
     caption = custom_caption or (
         f"{title} 😂🐾\n\n"
         f"Wait till you see #1... which clip broke you the most? Comment below! 👇\n\n"
-        f"{' '.join(hashtags[:8])}"
+        f"{' '.join(hashtags[:5])}"
     )
+    ig_qa: dict[str, Any] = {}
+    try:
+        from strategy_tools import run_ig_quality_gate
+
+        ig_qa = run_ig_quality_gate(title, caption, hashtags, channel_id=str(ch.get("channel_id") or "hq"))
+        title = ig_qa.get("cleaned_title") or title
+        caption = ig_qa.get("ig_caption") or caption
+        hashtags = ig_qa.get("ig_hashtags") or hashtags[:5]
+    except Exception:
+        ig_qa = {}
 
     return {
         "title": title,
@@ -248,7 +258,9 @@ def build_manual_brief(ch: dict[str, Any], manual_spec: dict[str, Any]) -> dict[
             "omni_prompt": "",
         },
         "caption": caption,
-        "hashtags": hashtags[:8],
+        "ig_caption": ig_qa.get("ig_caption") or caption,
+        "hashtags": hashtags[:5],
+        "ig_qa": ig_qa,
         "engagement_bait_numbering": eng_bait,
         "strict_clip_count": 5,
     }
@@ -266,8 +278,18 @@ def build_creative_brief(bus: StudioBus, ch: dict[str, Any], custom_direction: s
     caption = (
         f"{title} 😂🐾\n\n"
         f"Wait till you see #1... which clip broke you the most? Comment below! 👇\n\n"
-        f"{' '.join(hashtags[:8])}"
+        f"{' '.join(hashtags[:5])}"
     )
+    ig_qa: dict[str, Any] = {}
+    try:
+        from strategy_tools import run_ig_quality_gate
+
+        ig_qa = run_ig_quality_gate(title, caption, hashtags, channel_id=str(ch.get("channel_id") or "hq"))
+        title = ig_qa.get("cleaned_title") or title
+        caption = ig_qa.get("ig_caption") or caption
+        hashtags = ig_qa.get("ig_hashtags") or hashtags[:5]
+    except Exception:
+        ig_qa = {}
 
     skill_audit = run_content_creator_seo_check(
         caption,
@@ -286,7 +308,9 @@ def build_creative_brief(bus: StudioBus, ch: dict[str, Any], custom_direction: s
             "allow_viral_wildcard_hook": True,
         },
         "caption": caption,
-        "hashtags": hashtags[:8],
+        "ig_caption": ig_qa.get("ig_caption") or caption,
+        "hashtags": hashtags[:5],
+        "ig_qa": ig_qa,
         "engagement_bait_numbering": bool(ch["remotion"].get("engagementBait", True)),
         "strict_clip_count": 5,
         "content_creator_skill_audit": skill_audit,

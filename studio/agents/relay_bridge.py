@@ -227,6 +227,35 @@ def queue_video_for_france(
     clean_caption = (caption or "").strip() or f"{clean_title}\n\n{' '.join(tags)}"
     plats = [str(p).strip().lower() for p in (platforms or ["youtube", "instagram", "facebook", "tiktok"]) if str(p).strip()]
 
+    # Pre-publish LUKE-IG Quality Gate: humanize prose + enforce Instagram's 5-hashtag cap before PJ dispatches!
+    ig_qa_meta: dict[str, Any] = {}
+    try:
+        from strategy_tools import run_ig_quality_gate
+
+        ig_qa = run_ig_quality_gate(
+            clean_title,
+            clean_caption,
+            tags,
+            channel_id=str(ch.get("channel_id") or "hq"),
+            job_id=job_id,
+            handoff_to_pj=True,
+        )
+        clean_title = ig_qa.get("cleaned_title") or clean_title
+        if "instagram" in plats:
+            clean_caption = ig_qa.get("ig_caption") or clean_caption
+            tags = ig_qa.get("ig_hashtags") or tags[:5]
+        else:
+            clean_caption = ig_qa.get("cleaned_caption") or clean_caption
+            tags = ig_qa.get("all_hashtags") or tags[:8]
+        ig_qa_meta = {
+            "human_score": ig_qa.get("human_score"),
+            "hook_score": ig_qa.get("hook_score"),
+            "ig_hashtags": ig_qa.get("ig_hashtags"),
+            "passed": ig_qa.get("passed"),
+        }
+    except Exception:
+        ig_qa_meta = {}
+
     bus = StudioBus()
     agent_id = get_department_agent_id("publisher")
     bus.emit(
@@ -271,6 +300,7 @@ def queue_video_for_france(
         "title": clean_title,
         "caption": clean_caption,
         "hashtags": tags,
+        "ig_qa": ig_qa_meta,
         "platforms": plats,
         "privacy": (privacy or "private").strip().lower(),
         "publish_at": (publish_at or "").strip() or None,

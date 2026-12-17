@@ -15,6 +15,7 @@ export type AvatarType =
   | "denver"
   | "helsinki"
   | "palermo"
+  | "sub_strat"
   | "sub_scout"
   | "sub_edit"
   | "sub_pub";
@@ -385,6 +386,7 @@ export interface RdStore {
 export type CameraPreset =
   | "overview"
   | "professor"
+  | "strategy"
   | "meeting"
   | "flow"
   | "channel1"

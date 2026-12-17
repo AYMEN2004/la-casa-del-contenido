@@ -57,6 +57,7 @@ const CAMERA_PRESETS: Record<
 > = {
   overview: { pos: [31, 30, 31], target: [0.5, 0.5, 0.0], zoom: 1.04 },
   professor: { pos: [-1, 15, 2], target: [-9.2, 1.3, -9.2], zoom: 1.9 },
+  strategy: { pos: [4, 14, 2], target: [-5.4, 1.2, -8.5], zoom: 2.15 },
   meeting: { pos: [14, 15, 2], target: [3.6, 1.2, -9.2], zoom: 1.95 },
   flow: { pos: [23, 15, 2], target: [13.3, 1.2, -8.8], zoom: 2.0 },
   channel1: { pos: [1, 15, 13], target: [-9.1, 1.0, 1.8], zoom: 1.75 },
@@ -79,7 +80,7 @@ const STATUS_COLORS: Record<string, string> = {
 
 function zoneOf(spot: string): ZoneId {
   if (spot === "ceo_desk") return "prof";
-  if (spot === "advisor_desk") return "advisor";
+  if (spot === "advisor_desk" || spot.startsWith("strategy_sub_")) return "advisor";
   if (spot.startsWith("meeting_")) return "meeting";
   if (spot === "flow_studio") return "flow";
   if (spot === "rd_lab") return "rd";
@@ -106,10 +107,11 @@ function exitSpotToMainHall(spot: string): [number, number][] {
         [-12.9, -3.5],
       ];
     case "advisor_desk":
-      // Walk around right side of Berlin's desk, through doorway (-5.4, -5.0)
+    case "strategy_sub_1":
+    case "strategy_sub_2":
+      // Walk down the clear central aisle between LUKE-TREND (-7.35) & LUKE-IG (-3.45) through doorway (-5.4, -5.0)
       return [
-        [-3.2, -9.15],
-        [-3.2, -6.0],
+        [-5.4, -8.1],
         [-5.4, -5.0],
         [-5.4, -3.5],
       ];
@@ -687,6 +689,10 @@ export class CompanyScene {
     let r: [string, string, string] | undefined;
     if (rec.agent_id === "content-advisor") {
       r = ["ceo_desk", "advisor_desk", "#e11d48"];
+    } else if (rec.agent_id === "strat-trend-worker") {
+      r = ["advisor_desk", "strategy_sub_1", "#f59e0b"];
+    } else if (rec.agent_id === "strat-ig-worker") {
+      r = ["advisor_desk", "strategy_sub_2", "#fbbf24"];
     } else if (rec.agent_id === "shared-flow-agent") {
       r = ["advisor_desk", "flow_studio", "#06b6d4"];
     } else if (rec.agent_id === "systems-engineer") {

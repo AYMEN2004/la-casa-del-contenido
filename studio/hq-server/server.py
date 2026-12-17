@@ -115,7 +115,7 @@ def get_crew_roster() -> dict[str, dict[str, Any]]:
             "home_station": "advisor_desk",
             "accent": "#f59e0b",
             "avatar_type": "berlin",
-            "bio": "Head of Strategy Department. Crafts titles, hooks, captions, reads live stats from PJ, and dispatches briefs to SIMO & Flow.",
+            "bio": "Head of Strategy Department (with sub-agents LUKE-TREND & LUKE-IG). Runs 30-day viral trend hunts, scores hooks, enforces Instagram's 5-hashtag & humanizer QA gate, reads live stats from PJ, and dispatches briefs to SIMO & Flow.",
         },
         "shared-flow-agent": {
             "name": "Flow",
@@ -178,7 +178,7 @@ def get_crew_roster() -> dict[str, dict[str, Any]]:
                 "subtitle": w["subtitle"],
                 "department": w["parent_dept"],
                 "is_subagent": True,
-                "office": f"dept_{w['parent_dept']}",
+                "office": "hq_advisor" if w["parent_dept"] == "strategy" else f"dept_{w['parent_dept']}",
                 "home_station": w["station"],
                 "accent": w["accent"],
                 "avatar_type": w["avatar_type"],
@@ -1410,6 +1410,66 @@ async def api_relay_download_zip():
     if not zpath.is_file():
         raise HTTPException(status_code=404, detail="France Relay ZIP not generated yet.")
     return FileResponse(str(zpath), media_type="application/zip", filename="france-relay-bundle.zip")
+
+
+class StrategyTrendRequest(BaseModel):
+    topic: str = ""
+    channel: str = ""
+    force: bool = False
+
+
+class StrategyLintRequest(BaseModel):
+    title: str = ""
+    caption: str = ""
+    hashtags: list[str] = []
+    hook_candidates: list[str] = []
+
+
+@app.get("/api/strategy/skills")
+async def api_strategy_skills() -> JSONResponse:
+    from strategy_tools import get_strategy_skills_status
+
+    return JSONResponse({"ok": True, "skills": get_strategy_skills_status()})
+
+
+@app.post("/api/strategy/trends")
+async def api_strategy_trends(req: StrategyTrendRequest) -> JSONResponse:
+    from strategy_tools import run_last30days_trend_scan
+
+    ch_slug = (req.channel or get_default_channel_slug()).strip()
+    try:
+        ch = get_channel_config(ch_slug)
+        niche = str(ch.get("niche") or "")
+        ch_id = str(ch.get("channel_id") or "hq")
+    except Exception:
+        niche = ""
+        ch_id = "hq"
+    topic = (req.topic or niche or "funny viral animal shorts").strip()
+    res = await asyncio.to_thread(
+        run_last30days_trend_scan,
+        topic,
+        ch_slug,
+        niche=niche,
+        channel_id=ch_id,
+        force=bool(req.force),
+    )
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse(res)
+
+
+@app.post("/api/strategy/lint-caption")
+async def api_strategy_lint_caption(req: StrategyLintRequest) -> JSONResponse:
+    from strategy_tools import run_ig_quality_gate
+
+    res = await asyncio.to_thread(
+        run_ig_quality_gate,
+        req.title,
+        req.caption,
+        req.hashtags,
+        hook_candidates=req.hook_candidates or None,
+    )
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse(res)
 
 
 @app.websocket("/ws")

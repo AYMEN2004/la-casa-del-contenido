@@ -200,6 +200,21 @@ def _build_strategy_brief(
             enriched_agenda = f"{agenda}\n\n{stats_note}" if agenda else stats_note
     except Exception:
         pass
+    trend_titles: list[str] = []
+    try:
+        from strategy_tools import run_last30days_trend_scan
+
+        trend_topic = (agenda or ch.get("niche") or ch.get("display_name") or "funny viral animal moments").strip()[:70]
+        tr = run_last30days_trend_scan(
+            trend_topic,
+            channel_slug=ch["slug"],
+            niche=str(ch.get("niche") or ""),
+            channel_id=str(ch.get("channel_id") or "hq"),
+            max_age_hours=6.0,
+        )
+        trend_titles = list(tr.get("trending_titles") or [])[:6]
+    except Exception:
+        trend_titles = []
     try:
         sp = berlin_plan_strategy_meeting(
             ch["display_name"],
@@ -210,14 +225,31 @@ def _build_strategy_brief(
             past_titles=real["past_titles"],
             recent_rejections=real["recent_rejections"],
             vidiq_keywords=real["vidiq_keywords"],
+            trend_titles=trend_titles,
             has_custom_hook=has_custom_hook,
         )
         title = f"Ranking {sp['keyword1']} {sp['topic']} Moments"
         hashtags = sp["hashtags"] or list(ch["publishing"].get("hashtags", ["#cats", "#funnycats", "#shorts"]))
         caption = sp["caption"] or (
             f"{title} 😂🐾\n\nWait till you see #1... which clip broke you the most? Comment below! 👇\n\n"
-            + " ".join(hashtags[:8])
+            + " ".join(hashtags[:5])
         )
+        ig_qa: dict[str, Any] = {}
+        try:
+            from strategy_tools import run_ig_quality_gate
+
+            ig_qa = run_ig_quality_gate(
+                title,
+                caption,
+                hashtags,
+                channel_id=str(ch.get("channel_id") or "hq"),
+                handoff_to_pj=False,
+            )
+            title = ig_qa.get("cleaned_title") or title
+            caption = ig_qa.get("ig_caption") or caption
+            hashtags = ig_qa.get("ig_hashtags") or hashtags[:5]
+        except Exception:
+            ig_qa = {}
         skill_audit = run_content_creator_seo_check(
             caption,
             primary_keyword=f"{sp['topic']} moments",
@@ -239,16 +271,19 @@ def _build_strategy_brief(
                 "rio_visual_criteria": sp["rio_visual_criteria"],
                 "rio_avoid": sp["rio_avoid"],
                 "denver_pacing_notes": sp["denver_pacing_notes"],
+                "last30days_trends": trend_titles,
             },
             "hook_strategy": {
                 "primary_method": "user_custom_hook" if has_custom_hook else "all_real_5_clips",
                 "omni_prompt": "",
             },
             "caption": caption,
-            "hashtags": hashtags[:8],
+            "ig_caption": ig_qa.get("ig_caption") or caption,
+            "hashtags": hashtags[:5],
             "engagement_bait_numbering": bool(ch["remotion"].get("engagementBait", True)),
             "strict_clip_count": 5,
             "content_creator_skill_audit": skill_audit,
+            "ig_qa": ig_qa,
         }
         return brief, sp
     except Exception as exc:

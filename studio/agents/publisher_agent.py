@@ -436,6 +436,28 @@ def run_publisher(
     hashtags = hashtags_override or pub_cfg.get("hashtags", ["#shorts", "#viral"])
     caption = caption_override or build_caption(title, hashtags)
 
+    # Pre-publish LUKE-IG Quality Gate: humanize prose & enforce Instagram's 5-hashtag cap
+    try:
+        from strategy_tools import run_ig_quality_gate
+
+        ig_qa = run_ig_quality_gate(
+            title,
+            caption,
+            hashtags,
+            channel_id=str(ch.get("channel_id") or "hq"),
+            job_id=job_id,
+            handoff_to_pj=True,
+        )
+        title = ig_qa.get("cleaned_title") or title
+        if "instagram" in targets:
+            caption = ig_qa.get("ig_caption") or caption
+            hashtags = ig_qa.get("ig_hashtags") or hashtags[:5]
+        else:
+            caption = ig_qa.get("cleaned_caption") or caption
+            hashtags = ig_qa.get("all_hashtags") or hashtags[:8]
+    except Exception:
+        pass
+
     if dry_run:
         bus.emit(
             agent_id,
