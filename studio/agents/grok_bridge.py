@@ -134,21 +134,31 @@ def sync_obsidian_brain(commit_message: str = "sync: studio brain update") -> di
         p = subprocess.run(["git", *args], cwd=str(vault), capture_output=True, text=True, timeout=timeout)
         return p.returncode, ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
 
-    # Pull latest Grok Bot updates first
-    rc_pull, out_pull = _git(["pull", "--rebase", "origin", "main"])
-    if rc_pull != 0 and "couldn't find remote ref" not in out_pull.lower():
-        return {"ok": False, "stage": "pull", "error": out_pull[-300:]}
-
+    # 1. Stage & commit local Obsidian changes FIRST so rebase never refuses dirty working tree
     _git(["add", "-A"])
     rc_st, out_st = _git(["status", "--porcelain"])
-    pushed = False
+    committed = False
     if out_st.strip():
         rc_c, out_c = _git(["commit", "-m", commit_message])
         if rc_c != 0:
             return {"ok": False, "stage": "commit", "error": out_c[-300:]}
-        rc_p, out_p = _git(["push", "origin", "main"])
-        if rc_p != 0:
-            return {"ok": False, "stage": "push", "error": out_p[-300:]}
+        committed = True
+
+    # 2. Pull latest Grok Bot updates from remote private brain repo
+    env_git = {**os.environ, "GCM_INTERACTIVE": "never", "GIT_TERMINAL_PROMPT": "0"}
+    p_pull = subprocess.run(["git", "pull", "--rebase", "--autostash", "origin", "main"], cwd=str(vault), capture_output=True, text=True, env=env_git, timeout=30)
+    rc_pull, out_pull = p_pull.returncode, ((p_pull.stdout or "") + "\n" + (p_pull.stderr or "")).strip()
+    if rc_pull != 0 and "couldn't find remote ref" not in out_pull.lower():
+        return {"ok": False, "stage": "pull", "error": out_pull[-300:]}
+
+    # 3. Push cleanly if we committed or are ahead of origin/main
+    p_ahead = subprocess.run(["git", "rev-list", "--count", "origin/main..HEAD"], cwd=str(vault), capture_output=True, text=True, timeout=10)
+    ahead = int((p_ahead.stdout or "0").strip() or "0") if p_ahead.returncode == 0 else (1 if committed else 0)
+    pushed = False
+    if committed or ahead > 0:
+        p_push = subprocess.run(["git", "push", "origin", "main"], cwd=str(vault), capture_output=True, text=True, env=env_git, timeout=30)
+        if p_push.returncode != 0:
+            return {"ok": False, "stage": "push", "error": ((p_push.stdout or "") + "\n" + (p_push.stderr or ""))[-300:]}
         pushed = True
 
     return {
