@@ -494,7 +494,7 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
 
   const advSign = new THREE.Mesh(
     new THREE.PlaneGeometry(3.2, 0.68),
-    new THREE.MeshBasicMaterial({ map: makeSignTex("BERLIN — ADVISOR", "LIVE ANALYTICS", "#f59e0b") })
+    new THREE.MeshBasicMaterial({ map: makeSignTex("LUKE — ADVISOR", "LIVE ANALYTICS", "#f59e0b") })
   );
   advSign.position.set(-5.4, 4.42, -12.5);
   scene.add(advSign);
@@ -578,7 +578,7 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
   flowNeon.position.set(13.3, 3.7, -12.45);
   const flowSign = new THREE.Mesh(
     new THREE.PlaneGeometry(3.8, 0.68),
-    new THREE.MeshBasicMaterial({ map: makeSignTex("AI LAB (FLOW MCP)", "NAIROBI • OMNI + BANANA", "#06b6d4") })
+    new THREE.MeshBasicMaterial({ map: makeSignTex("AI LAB (FLOW MCP)", "FLOW • OMNI + BANANA", "#06b6d4") })
   );
   flowSign.position.set(13.3, 4.42, -12.5);
   scene.add(flowNeon, flowSign);

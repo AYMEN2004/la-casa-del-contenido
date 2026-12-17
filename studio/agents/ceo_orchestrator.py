@@ -161,7 +161,7 @@ def dispatch_channel(
             raise KeyError(f"Job ID not found for resume: {resume_job_id}")
         job_id = resume_job_id
         checkpoint = json.loads(job_row["checkpoint_json"]) if job_row.get("checkpoint_json") else {}
-        bus.emit("ceo", "hq", "ceo", "ceo_desk", "working", f"Resuming paused job {job_id} via Berlin...", progress=0.1)
+        bus.emit("ceo", "hq", "ceo", "ceo_desk", "working", f"Resuming paused job {job_id} via Luke...", progress=0.1)
     else:
         if with_meeting:
             meeting_res = _run_meeting_stage(
@@ -176,7 +176,7 @@ def dispatch_channel(
                 approved_brief = meeting_res["approved_brief"]
         ts_tag = datetime.now().strftime("%H%M%S")
         job_id = f"{ch['slug']}-{today}-{ts_tag}" + ("-dry" if dry_run else "")
-        bus.emit("ceo", "hq", "ceo", "ceo_desk", "working", f"Delegating {ch['display_name']} creative direction to Berlin...", progress=0.1)
+        bus.emit("ceo", "hq", "ceo", "ceo_desk", "working", f"Delegating {ch['display_name']} creative direction to Luke...", progress=0.1)
 
     ticket = {
         "job_id": job_id,
@@ -246,7 +246,7 @@ def main() -> int:
 
     p_run = sub.add_parser("run", help="Dispatch daily production through the Content Creator Advisor")
     p_run.add_argument("--channel", default=default_ch)
-    p_run.add_argument("--direction", default=None, help="Optional custom topic direction (leave blank for Berlin's creative choice)")
+    p_run.add_argument("--direction", default=None, help="Optional custom topic direction (leave blank for Luke's creative choice)")
     p_run.add_argument("--custom-hook", default=None, help="Optional path to a user-provided Clip #1 hook .mp4 (blank = 5 real viral clips)")
     p_run.add_argument("--manual-json", type=Path, default=None, help="Optional JSON file for Manual Mode (owner-supplied links, hook, title, style)")
     p_run.add_argument("--use-flow", action="store_true")

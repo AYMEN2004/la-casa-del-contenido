@@ -1812,7 +1812,7 @@ export const App: React.FC = () => {
 
                       <label
                         className="toggle-row"
-                        title="Berlin runs a real Pre-Production Strategy Meeting to lock in a fresh title, custom TikTok/IG queries, Rio visual rules, and Denver pacing/label brief."
+                        title="Luke runs a real Pre-Production Strategy Meeting to lock in a fresh title, custom TikTok/IG queries, SIMO visual rules, and SYC pacing/label brief."
                       >
                         <input
                           type="checkbox"
@@ -1941,7 +1941,7 @@ export const App: React.FC = () => {
                         className="px-btn primary"
                         disabled={isBusy}
                         onClick={() => triggerManualRun({ skip_publish: false })}
-                        title="Downloads your exact links -> Denver Vision edits -> Renders -> Stages Safe Drafts on all 4 platforms"
+                        title="Downloads your exact links -> SYC Vision edits -> Renders -> Stages Safe Drafts on all 4 platforms"
                       >
                         RUN MANUAL FULL (DRAFT)
                       </button>
@@ -1950,7 +1950,7 @@ export const App: React.FC = () => {
                         className="px-btn amber"
                         disabled={isBusy}
                         onClick={() => triggerManualRun({ skip_publish: true })}
-                        title="Downloads your exact links -> Denver Vision edits -> Renders MP4 only (no upload)"
+                        title="Downloads your exact links -> SYC Vision edits -> Renders MP4 only (no upload)"
                       >
                         RUN MANUAL SEMI
                       </button>
@@ -2081,7 +2081,7 @@ export const App: React.FC = () => {
                             updateScheduler({ with_meeting: e.target.checked });
                           }}
                         />
-                        Include Berlin Strategy Meeting
+                        Include Luke Strategy Meeting
                       </label>
                       {channelsList.length > 1 ? (
                         <div>
@@ -2550,7 +2550,7 @@ export const App: React.FC = () => {
                           </>
                         ) : (
                           <div style={{ fontSize: 10.5, color: "#94a3b8", lineHeight: 1.4 }}>
-                            Once your friend runs <code>start-france-relay.bat</code> in France, live views, followers &amp; top videos across YT, IG, FB &amp; TikTok sync right here (and into Berlin &amp; <code>/report</code>) automatically!
+                            Once your friend runs <code>start-france-relay.bat</code> in France, live views, followers &amp; top videos across YT, IG, FB &amp; TikTok sync right here (and into Luke &amp; <code>/report</code>) automatically!
                           </div>
                         )}
                       </div>
@@ -2775,7 +2775,7 @@ export const App: React.FC = () => {
                 <div className="section-hdr">LIVE TRANSCRIPT</div>
                 {!meeting?.turns || meeting.turns.length === 0 ? (
                   <div style={{ fontSize: 11, color: "#94a3b8" }}>
-                    Click CALL MEETING to gather The Professor, Berlin, Nairobi, Rio, Denver &amp; Helsinki around the conference table.
+                    Click CALL MEETING to gather The Professor, Luke, Flow, SIMO, SYC &amp; PJ around the conference table.
                   </div>
                 ) : (
                   meeting.turns.map((turn, i) => {

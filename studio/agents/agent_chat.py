@@ -54,15 +54,15 @@ def resolve_agent_key(agent_id_or_key: str) -> str:
     raw = (agent_id_or_key or "").strip().lower()
     if raw in ("ceo", "professor", "the-professor"):
         return "professor"
-    if raw in ("content-advisor", "berlin", "advisor"):
+    if raw in ("content-advisor", "berlin", "luke", "advisor"):
         return "berlin"
     if raw in ("shared-flow-agent", "nairobi", "flow"):
         return "nairobi"
-    if raw in ("rio", "scraper") or raw.endswith("-scraper"):
+    if raw in ("rio", "simo", "scraper") or raw.endswith("-scraper"):
         return "rio"
-    if raw in ("denver", "editor") or raw.endswith("-editor"):
+    if raw in ("denver", "syc", "editor") or raw.endswith("-editor"):
         return "denver"
-    if raw in ("helsinki", "publisher") or raw.endswith("-publisher"):
+    if raw in ("helsinki", "pj", "publisher") or raw.endswith("-publisher"):
         return "helsinki"
     if raw in ("systems-engineer", "palermo", "rd", "engineer", "dev"):
         return "palermo"
@@ -81,7 +81,7 @@ AGENT_META: dict[str, dict[str, str]] = {
         ),
     },
     "berlin": {
-        "name": "Berlin",
+        "name": "Luke",
         "role": "content_advisor",
         "station": "advisor_desk",
         "channel_id": "hq",
@@ -90,7 +90,7 @@ AGENT_META: dict[str, dict[str, str]] = {
         ),
     },
     "nairobi": {
-        "name": "Nairobi",
+        "name": "Flow",
         "role": "flow_creator",
         "station": "flow_studio",
         "channel_id": "shared_ai",
@@ -99,7 +99,7 @@ AGENT_META: dict[str, dict[str, str]] = {
         ),
     },
     "rio": {
-        "name": "Rio",
+        "name": "SIMO",
         "role": "scraper",
         "station": "scout_terminal",
         "channel_id": "channel-01",
@@ -108,7 +108,7 @@ AGENT_META: dict[str, dict[str, str]] = {
         ),
     },
     "denver": {
-        "name": "Denver",
+        "name": "SYC",
         "role": "editor",
         "station": "edit_bay",
         "channel_id": "channel-01",
@@ -117,7 +117,7 @@ AGENT_META: dict[str, dict[str, str]] = {
         ),
     },
     "helsinki": {
-        "name": "Helsinki",
+        "name": "PJ",
         "role": "publisher",
         "station": "upload_tower",
         "channel_id": "channel-01",

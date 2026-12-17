@@ -425,7 +425,7 @@ def run_publisher(
                 h.update(chunk)
         actual = h.hexdigest()
         if actual.lower() != str(expected_sha256).lower():
-            msg = f"Integrity lock blocked publish: {video_path.name} hash changed after Denver QC!"
+            msg = f"Integrity lock blocked publish: {video_path.name} hash changed after SYC QC!"
             bus.emit(agent_id, ch["channel_id"], "publisher", "upload_tower", "error", msg)
             return 1, {"ok": False, "error": msg, "expected_sha256": expected_sha256, "actual_sha256": actual}
 

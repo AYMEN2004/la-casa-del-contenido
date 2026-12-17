@@ -509,7 +509,7 @@ def coordinate_channel_job(ticket: dict[str, Any]) -> tuple[int, dict[str, Any]]
                     ROLE,
                     STATION,
                     "working",
-                    f"Low real-clip supply on '{failed_topic}' — pivoting Rio to '{title}'...",
+                    f"Low real-clip supply on '{failed_topic}' — pivoting SIMO to '{title}'...",
                     progress=0.32,
                 )
                 retry_ticket = write_ticket(
@@ -591,7 +591,7 @@ def coordinate_channel_job(ticket: dict[str, Any]) -> tuple[int, dict[str, Any]]
                 ROLE,
                 STATION,
                 "working",
-                "Calling External Google Flow MCP (Nairobi / Omni 1.2) to generate Clip #1 AI trend hook...",
+                "Calling External Google Flow MCP (Flow / Omni 1.2) to generate Clip #1 AI trend hook...",
                 progress=0.45,
             )
             hook_out_path = Path(cfg["downloads_dir"]) / "shared_ai" / f"{job_id}_omni_hook.mp4"

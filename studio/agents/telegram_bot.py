@@ -65,7 +65,7 @@ BOT_COMMANDS = [
     {"command": "new", "description": "Start a fresh Manual video draft"},
     {"command": "title", "description": "Set video title (/title Ranking Funniest ...)"},
     {"command": "hook", "description": "Set optional Clip #1 Hook URL/path (/hook clear)"},
-    {"command": "style", "description": "Set Denver pacing & label notes"},
+    {"command": "style", "description": "Set SYC pacing & label notes"},
     {"command": "color", "description": "Set title accent color (cyan, orange, yellow...)"},
     {"command": "auto", "description": "Run Automatic Semi Production (/auto [idea])"},
     {"command": "hq", "description": "Live 7-agent 3D HQ crew status"},
@@ -591,12 +591,12 @@ def build_user_catalog_text() -> str:
         "    • Want a custom Clip #1 Hook? Send /hook <url> (or upload a video with caption 'hook') + only 4 links.\n"
         "    • Want custom pacing/vibe? Send /style keep build-ups, punchy labels.\n"
         "4️⃣ Tap 🎬 Run Semi (Preview)!\n"
-        "    → Rio downloads your exact clips → Denver Vision-edits & renders → I send the finished .mp4 right here with:\n"
+        "    → SIMO downloads your exact clips → SYC Vision-edits & renders → I send the finished .mp4 right here with:\n"
         "       [ ✅ Approve & Stage Drafts ]  [ ❌ Reject / Skip ]\n"
-        "    → Tap ✅ Approve and Helsinki stages Safe Drafts across YouTube, TikTok, Instagram & Facebook (never auto-posts live!).\n\n"
+        "    → Tap ✅ Approve and PJ stages Safe Drafts across YouTube, TikTok, Instagram & Facebook (never auto-posts live!).\n\n"
         "🤖 3. AUTOMATIC MODE (LET THE CREW DO EVERYTHING)\n"
-        "• Send /auto  (Berlin invents a fresh viral topic + Strategy Meeting)\n"
-        "• Or /auto orange cat heist  (give Berlin a direction)\n"
+        "• Send /auto  (Luke invents a fresh viral topic + Strategy Meeting)\n"
+        "• Or /auto orange cat heist  (give Luke a direction)\n"
         "• Renders the Short and sends the preview .mp4 right here for your 1-tap approval!\n\n"
         "⚡ 4. POWER ONE-SHOT MESSAGE (/manual)\n"
         "Paste everything in one message:\n"
@@ -612,7 +612,7 @@ def build_user_catalog_text() -> str:
         "• /new or /clear — Start a fresh draft\n"
         "• /title <text> — Set video title\n"
         "• /hook <url|clear> — Set or clear custom Clip #1 hook\n"
-        "• /style <notes> — Give Denver pacing/label notes\n"
+        "• /style <notes> — Give SYC pacing/label notes\n"
         "• /color <cyan|orange|yellow|purple|green|rose>\n"
         "• /bait <on|off> — Toggle 1·2·3·6·4 engagement-bait ranks\n"
         "• /auto [idea] — Launch Automatic Semi Production\n"
@@ -718,7 +718,7 @@ def _draft_card(draft: dict[str, Any], *, locked_channel: bool = False) -> tuple
         f"🏷️ Title: {draft['title'] or '(not set — send /title Your Title)'}",
         f"🎨 Color: {draft.get('topic_color', '#00E5FF')} | Bait ranks: {'ON (1·2·3·6·4)' if draft.get('engagement_bait', True) else 'OFF (1-5)'}",
         f"🪝 Hook: {draft['hook_source'][:52] + '…' if has_hook and len(str(draft['hook_source'])) > 52 else (draft['hook_source'] or 'None (5 real clips)')}",
-        f"🎨 Style: {draft.get('style_notes') or '(default Denver Vision editing)'}",
+        f"🎨 Style: {draft.get('style_notes') or '(default SYC Vision editing)'}",
         f"📎 Clips ({len(clips)}/{needed}):",
     ]
     if clips:
@@ -1104,7 +1104,7 @@ def _stage_approved_drafts(tg: TelegramAPI, chat_id: int, thread_id: int | None,
 
     tg.send_message(
         chat_id,
-        f"📤 Approved! Helsinki is staging SAFE DRAFTS across YouTube, TikTok, Instagram & Facebook for:\n🏷️ {title}\n(Draft mode ONLY — never auto-published live!)",
+        f"📤 Approved! PJ is staging SAFE DRAFTS across YouTube, TikTok, Instagram & Facebook for:\n🏷️ {title}\n(Draft mode ONLY — never auto-published live!)",
         thread_id=thread_id,
     )
 
@@ -1144,12 +1144,12 @@ def _stage_approved_drafts(tg: TelegramAPI, chat_id: int, thread_id: int | None,
         plats = res.get("platforms") or {}
         if plats:
             rows = [f"• {p.upper()}: {info.get('status', '?')} ({info.get('detail') or info.get('error') or 'ok'})" for p, info in plats.items()]
-            tg.send_message(chat_id, "✅ Helsinki Draft Staging Complete:\n" + "\n".join(rows), thread_id=thread_id)
+            tg.send_message(chat_id, "✅ PJ Draft Staging Complete:\n" + "\n".join(rows), thread_id=thread_id)
         elif proc.returncode == 0:
-            tg.send_message(chat_id, f"✅ Helsinki finished staging Safe Drafts for '{title}'!", thread_id=thread_id)
+            tg.send_message(chat_id, f"✅ PJ finished staging Safe Drafts for '{title}'!", thread_id=thread_id)
         else:
             err = (proc.stderr or proc.stdout or f"exit {proc.returncode}")[-280:]
-            tg.send_message(chat_id, f"⚠️ Helsinki reported an issue:\n{err}", thread_id=thread_id)
+            tg.send_message(chat_id, f"⚠️ PJ reported an issue:\n{err}", thread_id=thread_id)
     except Exception as exc:
         tg.send_message(chat_id, f"❌ Publisher error: {str(exc)[:220]}", thread_id=thread_id)
 
@@ -1280,7 +1280,7 @@ def _launch_manual_from_draft(
     mode_str = "SEMI PRODUCTION (preview + 1-tap approve)" if skip_publish else "FULL PRODUCTION (render + 4-platform drafts)"
     tg.send_message(
         chat_id,
-        f"🚀 Launched {mode_str}!\n📺 {_channel_display(draft['channel'])}\n🏷️ {draft['title']}\n\nRio is downloading your exact links -> Denver will Vision-edit & render -> I'll send the finished video right here!",
+        f"🚀 Launched {mode_str}!\n📺 {_channel_display(draft['channel'])}\n🏷️ {draft['title']}\n\nSIMO is downloading your exact links -> SYC will Vision-edit & render -> I'll send the finished video right here!",
         thread_id=thread_id,
     )
     reset_draft(chat_id, thread_id)
@@ -1609,7 +1609,7 @@ def handle_message(
             return
         tg.send_message(
             chat_id,
-            f"🤖 Launched AUTOMATIC Semi Production (with Strategy Meeting) for {_channel_display(ch_slug)}{f' on: {idea}' if idea else ''}!\nI'll send the rendered Short right here with 1-tap Approve/Reject buttons when Denver finishes.",
+            f"🤖 Launched AUTOMATIC Semi Production (with Strategy Meeting) for {_channel_display(ch_slug)}{f' on: {idea}' if idea else ''}!\nI'll send the rendered Short right here with 1-tap Approve/Reject buttons when SYC finishes.",
             thread_id=thread_id,
         )
         threading.Thread(

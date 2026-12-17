@@ -184,7 +184,7 @@ def build_spoken_executive_briefing(snap: dict[str, Any], rd: dict[str, Any] | N
     parts = [
         f"{greeting}, Boss. Here is your {studio_name} executive studio briefing.",
         f"You currently have {len(videos)} rendered {vid_word} ready in the library, with {used_clips} unique source clips tracked across your archive.",
-        f"Your crew has completed {done_jobs} of the last {len(jobs)} production runs, and Helsinki has staged {ok_uploads} {upload_word}.",
+        f"Your crew has completed {done_jobs} of the last {len(jobs)} production runs, and PJ has staged {ok_uploads} {upload_word}.",
         sched_line,
         rd_line,
         "Your full written summary and downloadable PDF dossier are attached above. Standing by for your next command.",

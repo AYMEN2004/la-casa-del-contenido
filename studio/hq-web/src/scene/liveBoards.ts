@@ -181,7 +181,7 @@ export function createLiveBoards(): LiveBoards {
     ctx.fillRect(6, 6, w - 12, 34);
     ctx.fillStyle = "#fbbf24";
     ctx.font = "bold 15px monospace";
-    ctx.fillText("BERLIN STRATEGY — LIVE CHANNEL STATS", 16, 28);
+    ctx.fillText("LUKE STRATEGY — LIVE CHANNEL STATS", 16, 28);
 
     const videosCnt = snapshot?.videos?.length ?? 0;
     const clipsCnt = snapshot?.used_clips_count ?? 0;

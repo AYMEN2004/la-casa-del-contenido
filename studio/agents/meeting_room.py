@@ -50,7 +50,7 @@ def get_meeting_seats(channel_slug: str | None = None, channel_id: str = "channe
         },
         "content-advisor": {
             "seat": "meeting_2",
-            "name": "Berlin",
+            "name": "Luke",
             "role": "content_advisor",
             "channel_id": "hq",
             "home_station": "advisor_desk",
@@ -58,7 +58,7 @@ def get_meeting_seats(channel_slug: str | None = None, channel_id: str = "channe
         },
         "shared-flow-agent": {
             "seat": "meeting_3",
-            "name": "Nairobi",
+            "name": "Flow",
             "role": "flow_creator",
             "channel_id": "shared_ai",
             "home_station": "flow_studio",
@@ -66,7 +66,7 @@ def get_meeting_seats(channel_slug: str | None = None, channel_id: str = "channe
         },
         get_department_agent_id("scraper"): {
             "seat": "meeting_4",
-            "name": "Rio",
+            "name": "SIMO",
             "role": "scraper",
             "channel_id": channel_id,
             "home_station": "scout_terminal",
@@ -74,7 +74,7 @@ def get_meeting_seats(channel_slug: str | None = None, channel_id: str = "channe
         },
         get_department_agent_id("editor"): {
             "seat": "meeting_5",
-            "name": "Denver",
+            "name": "SYC",
             "role": "editor",
             "channel_id": channel_id,
             "home_station": "edit_bay",
@@ -82,7 +82,7 @@ def get_meeting_seats(channel_slug: str | None = None, channel_id: str = "channe
         },
         get_department_agent_id("publisher"): {
             "seat": "meeting_6",
-            "name": "Helsinki",
+            "name": "PJ",
             "role": "publisher",
             "channel_id": channel_id,
             "home_station": "upload_tower",
@@ -277,13 +277,13 @@ def _build_real_war_room_turns(
     lines = sp.get("meeting_lines") or {}
 
     prof_open = (
-        f"Pre-production War Room open for '{agenda}'. {real['used_clips']} used clips tracked. Berlin, lock the strategy."
+        f"Pre-production War Room open for '{agenda}'. {real['used_clips']} used clips tracked. Luke, lock the strategy."
         if agenda
-        else f"Pre-production War Room open for {ch['display_name']}. {real['used_clips']} used clips tracked. Berlin, pitch a fresh non-repeated angle."
+        else f"Pre-production War Room open for {ch['display_name']}. {real['used_clips']} used clips tracked. Luke, pitch a fresh non-repeated angle."
     )
     berlin_pitch = (
         lines.get("berlin_pitch")
-        or f"Locking '{title}'. Queries: {queries}. Visual rule for Rio: {md.get('rio_visual_criteria') or 'strict visual topic match'}."
+        or f"Locking '{title}'. Queries: {queries}. Visual rule for SIMO: {md.get('rio_visual_criteria') or 'strict visual topic match'}."
     )
     rio_plan = (
         lines.get("rio_plan")
@@ -302,7 +302,7 @@ def _build_real_war_room_turns(
     helsinki_plan = f"Standing by for verified render ({plat_note}). Will skip upload in Semi Production or stage safe drafts in Full Production."
     prof_close = (
         lines.get("professor_signoff")
-        or f"Strategy brief '{title}' approved and dispatched directly to Rio & Denver's sessions. Execute."
+        or f"Strategy brief '{title}' approved and dispatched directly to SIMO & SYC's sessions. Execute."
     )
 
     slug = ch["slug"]
@@ -351,11 +351,11 @@ def _save_obsidian_minutes(
             f"- **Meeting ID:** `{meeting_id}`",
             f"- **Channel:** {ch['display_name']} (`{ch['handle']}`)",
             f"- **Agenda:** {agenda or 'Autonomous viral concept'}",
-            f"- **Berlin AI Strategy Active:** `{md.get('strategy_sourced', False)}`",
+            f"- **Luke AI Strategy Active:** `{md.get('strategy_sourced', False)}`",
             f"- **Locked Search Queries:** {queries}",
-            f"- **Rio Visual Criteria:** {md.get('rio_visual_criteria') or 'Standard Scout Bible'}",
-            f"- **Rio Avoid:** {md.get('rio_avoid') or 'Standard anti-AI / anti-static rules'}",
-            f"- **Denver Pacing & Label Brief:** {md.get('denver_pacing_notes') or 'Standard Editor Bible'}",
+            f"- **SIMO Visual Criteria:** {md.get('rio_visual_criteria') or 'Standard Scout Bible'}",
+            f"- **SIMO Avoid:** {md.get('rio_avoid') or 'Standard anti-AI / anti-static rules'}",
+            f"- **SYC Pacing & Label Brief:** {md.get('denver_pacing_notes') or 'Standard Editor Bible'}",
             "",
             "## War Room Transcript",
             "",
@@ -402,7 +402,7 @@ def run_meeting(
     meeting_closed = False
     try:
         for aid, info in seats.items():
-            msg = "Drafting episode strategy & Rio/Denver briefs..." if aid == "content-advisor" else "Walking to Strategy Meeting..."
+            msg = "Drafting episode strategy & SIMO/SYC briefs..." if aid == "content-advisor" else "Walking to Strategy Meeting..."
             bus.emit(aid, info["channel_id"], info["role"], info["seat"], "working", msg, progress=0.08)
 
         with ThreadPoolExecutor(max_workers=1) as pool:

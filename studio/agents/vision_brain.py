@@ -669,11 +669,11 @@ def ensure_agent_onboarded(
 
     role_labels = {
         "professor": "The Professor (CEO & Studio Orchestrator)",
-        "berlin": "Berlin (Head Content Strategist & Pre-Production War Room Chair)",
-        "nairobi": "Nairobi (External Google Flow AI Studio — Omni & Nano Banana)",
-        "rio": "Rio (Viral Clip Scout — TikTok & Instagram ONLY)",
-        "denver": "Denver (Remotion Short-Form Video Editor)",
-        "helsinki": "Helsinki (Multi-Platform Publisher — YouTube Shorts, TikTok, IG & FB Reels)",
+        "berlin": "Luke (Head Content Strategist & Pre-Production War Room Chair)",
+        "nairobi": "Flow (External AI Generation Studio — Omni & Nano Banana)",
+        "rio": "SIMO (Viral Clip Scout — TikTok & Instagram ONLY)",
+        "denver": "SYC (Remotion Short-Form Video Editor)",
+        "helsinki": "PJ (Multi-Platform Publisher — YouTube Shorts, TikTok, IG & FB Reels)",
         "palermo": "Palermo (Chief Systems Engineer, Harness² R&D & On-Demand Ecosystem Researcher)",
         "boss_voice": "Main Studio Agent (Mastermind — Boss's Two-Way Telegram Voice Partner for La Casa del Contenido)",
     }

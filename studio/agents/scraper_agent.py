@@ -1196,7 +1196,7 @@ def run_manual_downloads(
         "scraper",
         "edit_bay",
         "done",
-        f"Manual Mode: downloaded all {total_to_get} owner clips -> handing to Denver!",
+        f"Manual Mode: downloaded all {total_to_get} owner clips -> handing to SYC!",
         progress=1.0,
     )
     return {
@@ -1475,7 +1475,7 @@ def run_scraper(
     for s in requested_sources:
         if s not in ALLOWED_PLATFORMS:
             raise ValueError(
-                f"Disallowed scrape source '{s}'. Rio is strictly locked to TikTok & Instagram: {ALLOWED_PLATFORMS}"
+                f"Disallowed scrape source '{s}'. SIMO is strictly locked to TikTok & Instagram: {ALLOWED_PLATFORMS}"
             )
 
     topic = preset.get("topic", "Cat Fail")
@@ -1862,7 +1862,7 @@ def apply_vision_verdict(manifest_path: Path, verdict_path: Path) -> dict[str, A
             "scraper",
             "edit_bay",
             "done",
-            f"Vision-verified {len(final_clips)}/{needed} '{state['topic']}' clips ({plats}) -> ready for Denver",
+            f"Vision-verified {len(final_clips)}/{needed} '{state['topic']}' clips ({plats}) -> ready for SYC",
             progress=1.0,
         )
         return {
