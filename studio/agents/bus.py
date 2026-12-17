@@ -231,6 +231,19 @@ class StudioBus:
                     reason TEXT NOT NULL,
                     rejected_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS dept_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts TEXT NOT NULL,
+                    job_id TEXT DEFAULT '',
+                    from_dept TEXT NOT NULL,
+                    from_agent TEXT NOT NULL,
+                    to_dept TEXT NOT NULL,
+                    to_agent TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    payload_json TEXT
+                );
                 """
             )
             # Safe forward migration for existing DBs created before checkpoint columns
@@ -322,6 +335,83 @@ class StudioBus:
             except Exception:
                 pass
         return event
+
+    def send_dept_message(
+        self,
+        from_dept: str,
+        from_agent: str,
+        to_dept: str,
+        to_agent: str,
+        kind: str,
+        summary: str,
+        *,
+        job_id: str = "",
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Persist & broadcast a real inter-department communication message (triggers 3D packet + FEED log!)."""
+        ts = utc_now()
+        msg = {
+            "ts": ts,
+            "job_id": job_id or "",
+            "from_dept": from_dept,
+            "from_agent": from_agent,
+            "to_dept": to_dept,
+            "to_agent": to_agent,
+            "kind": kind,
+            "summary": summary,
+            "payload": payload or {},
+        }
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO dept_messages
+                    (ts, job_id, from_dept, from_agent, to_dept, to_agent, kind, summary, payload_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ts,
+                    msg["job_id"],
+                    from_dept,
+                    from_agent,
+                    to_dept,
+                    to_agent,
+                    kind,
+                    summary,
+                    json.dumps(payload or {}, ensure_ascii=False),
+                ),
+            )
+            msg["id"] = cur.lastrowid
+
+        if self.event_hub_url:
+            try:
+                hub_url = self.event_hub_url.replace("/api/event", "/api/dept/message")
+                req = urllib.request.Request(
+                    hub_url,
+                    data=json.dumps(msg, ensure_ascii=False).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=0.35):
+                    pass
+            except Exception:
+                pass
+        return msg
+
+    def get_dept_messages(self, limit: int = 30) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM dept_messages ORDER BY id DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["payload"] = json.loads(d.pop("payload_json") or "{}")
+            except Exception:
+                d["payload"] = {}
+            out.append(d)
+        return out
 
     # --- Quota Pause / Resume ("Pause the Game" until refill) ---
     def save_checkpoint(
@@ -593,10 +683,88 @@ class StudioBus:
             jobs = [dict(r) for r in conn.execute("SELECT * FROM jobs ORDER BY updated_at DESC LIMIT 20").fetchall()]
             uploads = [dict(r) for r in conn.execute("SELECT * FROM uploads ORDER BY id DESC LIMIT 30").fetchall()]
             clip_count = conn.execute("SELECT COUNT(*) FROM used_clips").fetchone()[0]
+            dept_msgs_raw = conn.execute("SELECT * FROM dept_messages ORDER BY id DESC LIMIT 30").fetchall()
+        dept_msgs = []
+        for r in dept_msgs_raw:
+            d = dict(r)
+            try:
+                d["payload"] = json.loads(d.pop("payload_json") or "{}")
+            except Exception:
+                d["payload"] = {}
+            dept_msgs.append(d)
         return {
             "ts": utc_now(),
             "used_clips_count": clip_count,
             "agents": agents,
             "recent_jobs": jobs,
             "recent_uploads": uploads,
+            "dept_messages": dept_msgs,
         }
+
+
+DEPARTMENT_SUBAGENTS: dict[str, list[dict[str, str]]] = {
+    "scouting": [
+        {
+            "agent_id": "scout-tt-worker",
+            "name": "SIMO-TT",
+            "subtitle": "TikTok & IG Parallel Crawler",
+            "parent_dept": "scouting",
+            "station": "scout_sub_1",
+            "accent": "#38bdf8",
+            "avatar_type": "sub_scout",
+        },
+        {
+            "agent_id": "scout-dl-worker",
+            "name": "SIMO-DL",
+            "subtitle": "Metadata, Download & Storyboard Worker",
+            "parent_dept": "scouting",
+            "station": "scout_sub_2",
+            "accent": "#0ea5e9",
+            "avatar_type": "sub_scout",
+        },
+    ],
+    "editing": [
+        {
+            "agent_id": "edit-render-worker",
+            "name": "SYC-REN",
+            "subtitle": "Remotion Render Engine",
+            "parent_dept": "editing",
+            "station": "edit_sub_1",
+            "accent": "#a855f7",
+            "avatar_type": "sub_edit",
+        },
+        {
+            "agent_id": "edit-qc-worker",
+            "name": "SYC-QC",
+            "subtitle": "Audio -14 LUFS & SHA-256 QC Inspector",
+            "parent_dept": "editing",
+            "station": "edit_sub_2",
+            "accent": "#c084fc",
+            "avatar_type": "sub_edit",
+        },
+    ],
+    "publishing": [
+        {
+            "agent_id": "pub-api-worker",
+            "name": "PJ-API",
+            "subtitle": "Zero-Chrome API & France Relay Dispatcher",
+            "parent_dept": "publishing",
+            "station": "pub_sub_1",
+            "accent": "#10b981",
+            "avatar_type": "sub_pub",
+        },
+        {
+            "agent_id": "pub-stats-worker",
+            "name": "PJ-STAT",
+            "subtitle": "Analytics & Live Stats Syncer",
+            "parent_dept": "publishing",
+            "station": "pub_sub_2",
+            "accent": "#34d399",
+            "avatar_type": "sub_pub",
+        },
+    ],
+}
+
+
+def get_all_subagent_ids() -> set[str]:
+    return {w["agent_id"] for workers in DEPARTMENT_SUBAGENTS.values() for w in workers}

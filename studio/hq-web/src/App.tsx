@@ -3,6 +3,7 @@ import { CompanyScene } from "./scene/CompanyScene";
 import type {
   AgentRecord,
   CameraPreset,
+  DeptMessage,
   DirectChatState,
   FranceRelaySnapshot,
   LiveEvent,
@@ -27,6 +28,7 @@ export const App: React.FC = () => {
   const [snapshot, setSnapshot] = useState<StudioSnapshot | null>(null);
   const [agents, setAgents] = useState<AgentRecord[]>([]);
   const [events, setEvents] = useState<LiveEvent[]>([]);
+  const [deptMessages, setDeptMessages] = useState<DeptMessage[]>([]);
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
   const [meeting, setMeeting] = useState<MeetingState | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -132,7 +134,9 @@ export const App: React.FC = () => {
       (aid) => {
         setSelectedId(aid);
         if (aid) {
-          setChatAgentId(aid);
+          if (!aid.endsWith("-worker")) {
+            setChatAgentId(aid);
+          }
           setPanelOpen(true);
         }
       },
@@ -189,6 +193,7 @@ export const App: React.FC = () => {
       setSnapshot(data);
       setAgents(data.agents || []);
       setEvents([...(data.recent_events || [])].reverse());
+      setDeptMessages(data.dept_messages || []);
       if (data.meeting) {
         setMeeting(data.meeting);
       }
@@ -265,6 +270,10 @@ export const App: React.FC = () => {
                   : a
               )
             );
+          } else if (data.type === "dept_message" && data.message) {
+            const dm = data.message as DeptMessage;
+            setDeptMessages((prev) => [dm, ...prev].slice(0, 40));
+            sceneRef.current?.launchDeptPacket(dm.from_dept, dm.to_dept);
           } else if (data.type === "pipeline_started") {
             setSnapshot((prev) => (prev ? { ...prev, pipeline_running: true } : prev));
           }
@@ -317,15 +326,39 @@ export const App: React.FC = () => {
     return m;
   }, [labels]);
 
+  const leadAgents = useMemo(() => agents.filter((a) => !a.is_subagent), [agents]);
+
+  const subAgentsByDept = useMemo(() => {
+    const map = new Map<string, AgentRecord[]>();
+    for (const a of agents) {
+      if (a.is_subagent && a.department) {
+        const list = map.get(a.department) || [];
+        list.push(a);
+        map.set(a.department, list);
+      }
+    }
+    return map;
+  }, [agents]);
+
+  const resolveChatLeadId = (agentId: string): string => {
+    const target = agents.find((a) => a.agent_id === agentId);
+    if (target?.is_subagent && target.department) {
+      const lead = leadAgents.find((l) => l.department === target.department);
+      if (lead) return lead.agent_id;
+    }
+    return agentId;
+  };
+
   const selectAndFocus = (agentId: string) => {
     setSelectedId(agentId);
-    setChatAgentId(agentId);
+    setChatAgentId(resolveChatLeadId(agentId));
     sceneRef.current?.setSelectedAgent(agentId);
   };
 
   const openDirectChat = (agentId: string) => {
+    const leadId = resolveChatLeadId(agentId);
     setSelectedId(agentId);
-    setChatAgentId(agentId);
+    setChatAgentId(leadId);
     setChatOpen(true);
     sceneRef.current?.setSelectedAgent(agentId);
   };
@@ -1345,7 +1378,12 @@ export const App: React.FC = () => {
               ) : null}
               <div className="agent-tag-row">
                 <span className={`status-dot ${ag.status}`} />
-                <span className="agent-tag-name">{ag.name}</span>
+                <span
+                  className="agent-tag-name"
+                  style={ag.is_subagent ? { fontSize: 7.5, color: ag.accent, opacity: 0.92 } : undefined}
+                >
+                  {ag.name}
+                </span>
               </div>
               {ag.status === "working" && !meeting?.active ? (
                 <div className="agent-tag-bar">
@@ -1401,9 +1439,11 @@ export const App: React.FC = () => {
           {(
             [
               ["overview", "CAMPUS"],
-              ["professor", "PROFESSOR"],
-              ["meeting", "MEETING"],
-              ["channel1", "STUDIO"],
+              ["professor", "EXEC"],
+              ["meeting", "MEET"],
+              ["scout", "SCOUT"],
+              ["edit", "EDIT"],
+              ["publish", "PUBLISH"],
               ["flow", "AI LAB"],
               ["rd", "R&D"],
               ["lounge", "LOUNGE"],
@@ -1487,7 +1527,7 @@ export const App: React.FC = () => {
           <div className="left-chat-body">
             <div className="chat-shell">
               <div className="crew-chips">
-                {agents.map((ag) => (
+                {leadAgents.map((ag) => (
                   <button
                     key={ag.agent_id}
                     type="button"
@@ -1716,39 +1756,73 @@ export const App: React.FC = () => {
           <div className="drawer-body">
             {activeTab === "cmd" ? (
               <>
-                <div className="section-hdr">CREW FOCUS</div>
+                <div className="section-hdr">DEPARTMENTS &amp; HEADS</div>
                 <div className="crew-chips">
-                  {agents.map((ag) => (
-                    <button
-                      key={ag.agent_id}
-                      className={`crew-chip ${selectedId === ag.agent_id ? "selected" : ""}`}
-                      onClick={() => selectAndFocus(ag.agent_id)}
-                    >
-                      <span style={{ color: ag.accent }}>{ag.name}</span>
-                      <span className={`status-dot ${ag.status}`} />
-                    </button>
-                  ))}
+                  {leadAgents.map((ag) => {
+                    const subs = ag.department ? subAgentsByDept.get(ag.department) || [] : [];
+                    return (
+                      <button
+                        key={ag.agent_id}
+                        className={`crew-chip ${selectedId === ag.agent_id ? "selected" : ""}`}
+                        onClick={() => selectAndFocus(ag.agent_id)}
+                        title={`${ag.name} — ${ag.subtitle}${subs.length ? ` (${subs.map((s) => s.name).join(", ")})` : ""}`}
+                      >
+                        <span style={{ color: ag.accent }}>
+                          {ag.name}
+                          {subs.length > 0 ? (
+                            <span style={{ color: "#64748b", fontSize: 7, marginLeft: 3 }}>+{subs.length}</span>
+                          ) : null}
+                        </span>
+                        <span className={`status-dot ${ag.status}`} />
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {selectedAgent ? (
-                  <div className="status-box">
-                    <div className="status-box-top">
-                      <span className="status-box-name" style={{ color: selectedAgent.accent }}>
-                        {selectedAgent.name}
-                      </span>
-                      <span className={`status-dot ${selectedAgent.status}`} />
+                {selectedAgent ? (() => {
+                  const deptSubs = selectedAgent.department
+                    ? subAgentsByDept.get(selectedAgent.department) || []
+                    : [];
+                  const chatTargetLead = leadAgents.find((l) => l.agent_id === resolveChatLeadId(selectedAgent.agent_id));
+                  return (
+                    <div className="status-box">
+                      <div className="status-box-top">
+                        <span className="status-box-name" style={{ color: selectedAgent.accent }}>
+                          {selectedAgent.name}
+                        </span>
+                        <span className={`status-dot ${selectedAgent.status}`} />
+                      </div>
+                      <div style={{ fontSize: 9.5, color: "#64748b", marginBottom: 3 }}>
+                        {selectedAgent.subtitle}
+                      </div>
+                      <div className="status-box-msg">{selectedAgent.message}</div>
+                      {deptSubs.length > 0 ? (
+                        <div className="compact-pill-row" style={{ marginTop: 6 }}>
+                          {deptSubs.map((sub) => (
+                            <button
+                              key={sub.agent_id}
+                              type="button"
+                              className={`compact-pill ${selectedId === sub.agent_id ? "active" : ""}`}
+                              onClick={() => selectAndFocus(sub.agent_id)}
+                              title={`${sub.name} (${sub.subtitle}): ${sub.message}`}
+                            >
+                              <span className={`status-dot ${sub.status}`} style={{ marginRight: 4 }} />
+                              {sub.name}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="px-btn cyan"
+                        style={{ marginTop: 6, width: "100%", fontSize: 8.5, padding: "5px 8px" }}
+                        onClick={() => openDirectChat(selectedAgent.agent_id)}
+                      >
+                        🔒 PRIVATE CHAT WITH {(chatTargetLead?.name || selectedAgent.name).toUpperCase()}
+                      </button>
                     </div>
-                    <div className="status-box-msg">{selectedAgent.message}</div>
-                    <button
-                      type="button"
-                      className="px-btn cyan"
-                      style={{ marginTop: 6, width: "100%", fontSize: 8.5, padding: "5px 8px" }}
-                      onClick={() => openDirectChat(selectedAgent.agent_id)}
-                    >
-                      🔒 PRIVATE CHAT WITH {selectedAgent.name.toUpperCase()}
-                    </button>
-                  </div>
-                ) : null}
+                  );
+                })() : null}
 
                 <div className="control-box">
                   <div className="section-hdr">DISPATCH</div>
@@ -3158,6 +3232,28 @@ export const App: React.FC = () => {
 
             {activeTab === "feed" ? (
               <>
+                {deptMessages.length > 0 ? (
+                  <>
+                    <div className="section-hdr" style={{ color: "#38bdf8" }}>
+                      INTER-DEPARTMENT COMMS
+                    </div>
+                    {deptMessages.slice(0, 12).map((dm, idx) => (
+                      <div
+                        key={`${dm.id || dm.ts}-${idx}`}
+                        className="feed-item"
+                        style={{ borderLeftColor: "#38bdf8", background: "#081220" }}
+                      >
+                        <div className="feed-meta">
+                          <strong style={{ color: "#67e8f9" }}>
+                            {dm.from_agent} → {dm.to_agent}
+                          </strong>
+                          <span>{dm.ts?.slice(11, 19)}</span>
+                        </div>
+                        <div style={{ fontSize: 10.5 }}>{dm.summary}</div>
+                      </div>
+                    ))}
+                  </>
+                ) : null}
                 <div className="section-hdr">LIVE ACTIVITY</div>
                 {events.length === 0 ? (
                   <div style={{ fontSize: 11, color: "#94a3b8" }}>Waiting for live events...</div>

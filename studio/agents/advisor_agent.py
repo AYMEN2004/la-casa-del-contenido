@@ -456,6 +456,16 @@ def coordinate_channel_job(ticket: dict[str, Any]) -> tuple[int, dict[str, Any]]
                     "dry_run": dry_run,
                 },
             )
+        bus.send_dept_message(
+            "strategy",
+            "Luke",
+            "scouting",
+            "SIMO",
+            "brief",
+            f"Dispatched '{title}' brief ({needed_real_clips} clips) -> Scouting Dept",
+            job_id=job_id,
+            payload={"channel": ch["slug"], "topic": preset.get("topic")},
+        )
         scrape_out = scrape_ticket.parent / "scraper_result.json"
         rc, scrape_res = _dispatch_worker("scraper_agent.py", ["--ticket", str(scrape_ticket), "--out", str(scrape_out)], scrape_out)
         if rc == EXIT_QUOTA_PAUSED or scrape_res.get("paused_quota"):
@@ -585,6 +595,15 @@ def coordinate_channel_job(ticket: dict[str, Any]) -> tuple[int, dict[str, Any]]
             }
             flow_res = {"ok": True, "mode": "user_custom_hook", "clip": str(custom_hook_path)}
         elif use_flow:
+            bus.send_dept_message(
+                "strategy",
+                "Luke",
+                "ai_lab",
+                "Flow",
+                "brief",
+                f"Requested Clip #1 AI Hook for '{title}' -> AI Lab",
+                job_id=job_id,
+            )
             bus.emit(
                 AGENT_ID,
                 CHANNEL_ID,

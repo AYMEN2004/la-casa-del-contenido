@@ -21,13 +21,27 @@ export interface StationCoord {
  * (Building interior: x in [-16.6, 17.6], z in [-12.4, 12.4]).
  */
 export const STATION_COORDS: Record<string, StationCoord> = {
-  // Core work desks (EVERY agent sits in their chair directly facing their computer!)
+  // Executive & Creative Labs (North Wing)
   ceo_desk: { x: -12.9, z: -9.15, facingY: 0, seated: true, activity: "work" },
   advisor_desk: { x: -5.4, z: -9.15, facingY: 0, seated: true, activity: "work" },
   flow_studio: { x: 12.6, z: -9.15, facingY: 0, seated: true, activity: "work" },
-  scout_terminal: { x: -14.0, z: 2.7, facingY: Math.PI, seated: true, activity: "work" },
-  edit_bay: { x: -9.1, z: 2.7, facingY: Math.PI, seated: true, activity: "work" },
-  upload_tower: { x: -4.2, z: 2.7, facingY: Math.PI, seated: true, activity: "work" },
+
+  // Dedicated Scouting Department (SIMO + SIMO-TT + SIMO-DL)
+  scout_terminal: { x: -13.05, z: 1.5, facingY: Math.PI, seated: true, activity: "work" },
+  scout_sub_1: { x: -15.05, z: 4.15, facingY: Math.PI, seated: true, activity: "work" },
+  scout_sub_2: { x: -11.05, z: 4.15, facingY: Math.PI, seated: true, activity: "work" },
+
+  // Dedicated Editing Department (SYC + SYC-REN + SYC-QC)
+  edit_bay: { x: -5.4, z: 1.5, facingY: Math.PI, seated: true, activity: "work" },
+  edit_sub_1: { x: -7.35, z: 4.15, facingY: Math.PI, seated: true, activity: "work" },
+  edit_sub_2: { x: -3.45, z: 4.15, facingY: Math.PI, seated: true, activity: "work" },
+
+  // Dedicated Publishing Department (PJ + PJ-API + PJ-STAT)
+  upload_tower: { x: -6.4, z: 9.75, facingY: Math.PI, seated: true, activity: "work" },
+  pub_sub_1: { x: -8.35, z: 11.7, facingY: Math.PI, seated: true, activity: "work" },
+  pub_sub_2: { x: -4.45, z: 11.7, facingY: Math.PI, seated: true, activity: "work" },
+
+  // R&D Engineering Lab (Palermo)
   rd_lab: { x: 6.2, z: 10.8, facingY: Math.PI, seated: true, activity: "work" },
 
   // Executive Meeting Room (7 well-spaced chairs around the walnut conference table — NEVER used for random idle!)
@@ -629,70 +643,91 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
   }
 
   // =========================================================================
-  // 3. MIDDLE WING: OFFICE 01 (CHANNEL HQ) | GAMING LOUNGE | CAFETERIA
+  // 3. MIDDLE WING: SCOUTING DEPT (SIMO) | EDITING DEPT (SYC) | LOUNGE | CAFE
   // =========================================================================
 
-  // --- 3A. OFFICE 01 — PRIMARY CHANNEL STUDIO (x: -16.8 .. -1.6, z: -2.0 .. 5.2) ---
-  const ch1Floor = new THREE.Mesh(
-    new THREE.BoxGeometry(15.1, 0.04, 7.1),
+  // --- 3A-1. SEPARATE SCOUTING DEPARTMENT — SIMO + SIMO-TT + SIMO-DL (x: -16.8 .. -9.3, z: -2.0 .. 5.2) ---
+  const scoutFloor = new THREE.Mesh(
+    new THREE.BoxGeometry(7.45, 0.04, 7.1),
     new THREE.MeshStandardMaterial({
-      map: makeTileFloorTex("#1e293b", "#172033", "#0f172a", 12, 6),
+      map: makeTileFloorTex("#12243b", "#0e1d30", "#091322", 6, 6),
       roughness: 0.82,
     })
   );
-  ch1Floor.position.set(-9.2, 0.185, 1.6);
-  ch1Floor.receiveShadow = true;
-  scene.add(ch1Floor);
+  scoutFloor.position.set(-13.05, 0.185, 1.6);
+  scoutFloor.receiveShadow = true;
+  scene.add(scoutFloor);
 
-  addPartitionWithDoor(scene, -16.8, -1.6, -2.0, -9.1, 2.4, 2.4, true, "#06b6d4");
-  const ch1Sign = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.0, 0.68),
-    new THREE.MeshBasicMaterial({ map: makeSignTex("OFFICE 01: CHANNEL STUDIO", "SCOUT • EDIT • PUBLISH", "#06b6d4") })
+  addPartitionWithDoor(scene, -16.8, -9.3, -2.0, -13.05, 2.0, 2.4, true, "#38bdf8");
+  const scoutSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.4, 0.65),
+    new THREE.MeshBasicMaterial({ map: makeSignTex("SCOUT DEPT • SIMO", "SIMO-TT • SIMO-DL", "#38bdf8") })
   );
-  ch1Sign.position.set(-12.6, 2.86, -1.92);
-  scene.add(ch1Sign);
+  scoutSign.position.set(-13.05, 2.86, -1.92);
+  scene.add(scoutSign);
 
-  // Rio, Denver (with LIVE ANIMATED REMOTION MONITORS!), and Helsinki desks + swivel chairs!
-  // Desks face +z toward sitting agents at z = 2.7 so we see BOTH their computer screens & them typing!
-  scene.add(makeDesk(-14.0, 1.35, 0, "#1e293b", makeScreenTex("radar"), true));
-  scene.add(makeOfficeChair(-14.0, 2.7, Math.PI, "#0369a1"));
+  const radarTex = makeScreenTex("radar");
+  // SIMO Lead Desk + 2 Specialist Sub-Agent Workstations
+  scene.add(
+    makeDesk(-13.05, 0.25, 0, "#162c46", radarTex, true),
+    makeOfficeChair(-13.05, 1.5, Math.PI, "#0284c7"),
+    makeDesk(-15.05, 3.0, 0, "#102136", radarTex, false),
+    makeOfficeChair(-15.05, 4.15, Math.PI, "#0369a1"),
+    makeDesk(-11.05, 3.0, 0, "#102136", radarTex, false),
+    makeOfficeChair(-11.05, 4.15, Math.PI, "#0369a1")
+  );
 
-  scene.add(makeDesk(-9.1, 1.35, 0, "#1e1b4b", boards.editorTex, true));
-  scene.add(makeOfficeChair(-9.1, 2.7, Math.PI, "#5b21b6"));
+  // Glass partition strictly separating Scouting Dept (SIMO) <-> Editing Dept (SYC) along x = -9.3
+  const scoutEditDivider = glassPane(0.12, 2.4, 7.1, "#38bdf8", 0.22);
+  scoutEditDivider.position.set(-9.3, 1.36, 1.6);
+  const scoutEditNeon = solid(0.16, 0.1, 7.1, "#a855f7", "#a855f7", 0.7);
+  scoutEditNeon.position.set(-9.3, 2.6, 1.6);
+  scene.add(scoutEditDivider, scoutEditNeon);
 
-  const rack = solid(0.85, 1.9, 0.75, "#111827");
-  rack.position.set(-11.55, 1.12, 1.2);
+  // --- 3A-2. SEPARATE EDITING DEPARTMENT — SYC + SYC-REN + SYC-QC (x: -9.2 .. -1.6, z: -2.0 .. 5.2) ---
+  const editFloor = new THREE.Mesh(
+    new THREE.BoxGeometry(7.55, 0.04, 7.1),
+    new THREE.MeshStandardMaterial({
+      map: makeTileFloorTex("#211638", "#19112b", "#110b1f", 6, 6),
+      roughness: 0.82,
+    })
+  );
+  editFloor.position.set(-5.4, 0.185, 1.6);
+  editFloor.receiveShadow = true;
+  scene.add(editFloor);
+
+  addPartitionWithDoor(scene, -9.2, -1.6, -2.0, -5.4, 2.0, 2.4, true, "#a855f7");
+  const editSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.4, 0.65),
+    new THREE.MeshBasicMaterial({ map: makeSignTex("EDIT DEPT • SYC", "SYC-REN • SYC-QC", "#a855f7") })
+  );
+  editSign.position.set(-5.4, 2.86, -1.92);
+  scene.add(editSign);
+
+  // SYC Lead Desk (with LIVE ANIMATED REMOTION MONITORS!) + Render Rack + 2 Sub-Agent Workstations
+  scene.add(
+    makeDesk(-5.4, 0.25, 0, "#1e1b4b", boards.editorTex, true),
+    makeOfficeChair(-5.4, 1.5, Math.PI, "#7c3aed"),
+    makeDesk(-7.35, 3.0, 0, "#1a153a", boards.editorTex, false),
+    makeOfficeChair(-7.35, 4.15, Math.PI, "#5b21b6"),
+    makeDesk(-3.45, 3.0, 0, "#1a153a", makeScreenTex("omni"), false),
+    makeOfficeChair(-3.45, 4.15, Math.PI, "#5b21b6")
+  );
+
+  const rack = solid(0.8, 1.9, 0.72, "#111827");
+  rack.position.set(-2.3, 1.12, 0.45);
   scene.add(rack);
   const serverLights: THREE.Mesh[] = [];
   for (let i = 0; i < 4; i++) {
-    const led = solid(0.52, 0.09, 0.07, "#a855f7", "#a855f7", 0.9);
-    led.position.set(-11.55, 0.64 + i * 0.34, 1.59);
+    const led = solid(0.48, 0.09, 0.07, "#a855f7", "#a855f7", 0.9);
+    led.position.set(-2.3, 0.64 + i * 0.34, 0.82);
     scene.add(led);
     serverLights.push(led);
   }
 
-  scene.add(makeDesk(-4.2, 1.35, 0, "#064e3b", makeScreenTex("broadcast"), false));
-  scene.add(makeOfficeChair(-4.2, 2.7, Math.PI, "#047857"));
-
-  const signalBeams: THREE.Mesh[] = [];
-  ["#ef4444", "#06b6d4", "#ec4899", "#3b82f6"].forEach((col, i) => {
-    const px = -5.1 + i * 0.6;
-    const base = solid(0.28, 0.38, 0.28, "#1e293b");
-    base.position.set(px, 0.35, -0.35);
-    const mast = solid(0.09, 1.25, 0.09, col, col, 0.7);
-    mast.position.set(px, 1.15, -0.35);
-    const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.05, 0.14, 1.7, 6),
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.2 })
-    );
-    beam.position.set(px, 2.5, -0.35);
-    scene.add(base, mast, beam);
-    signalBeams.push(beam);
-  });
-
-  // East glass divider of Office 01 along x = -1.6 (with clean bottom doorway onto vertical hall)
-  const ch1EastPane = glassPane(0.1, 2.4, 4.6, "#38bdf8", 0.15);
-  ch1EastPane.position.set(-1.6, 1.36, 0.3);
+  // East glass divider of Editing Dept along x = -1.6 separating it from the vertical central hall
+  const ch1EastPane = glassPane(0.1, 2.4, 7.1, "#a855f7", 0.16);
+  ch1EastPane.position.set(-1.6, 1.36, 1.6);
   scene.add(ch1EastPane);
 
   // --- 3B. GAMING & BREAK LOUNGE (x: 0.6 .. 8.8, z: -2.0 .. 5.2) ---
@@ -838,35 +873,58 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
   recTrim.position.set(0.0, 1.08, 8.2);
   scene.add(lobbyRug, recDesk, recTrim, makePlant(-1.8, 11.4), makePlant(1.8, 11.4));
 
-  // --- 4C. FURNISHED FUTURE CHANNEL OFFICE 02 (Ready for Channel 2 scaling!) ---
-  const standbyTex = makeScreenTex("standby");
-  [
-    { name: "OFFICE 02", x: -6.4, w: 7.6, accent: "#38bdf8" },
-  ].forEach((off) => {
-    const fl = new THREE.Mesh(
-      new THREE.BoxGeometry(off.w, 0.04, 5.2),
-      new THREE.MeshStandardMaterial({
-        map: makeTileFloorTex("#1e293b", "#162033", "#0f172a", 6, 4),
-        roughness: 0.85,
-      })
+  // --- 4C. SEPARATE PUBLISHING DEPARTMENT — PJ + PJ-API + PJ-STAT (x: -10.2 .. -2.6, z: 7.2 .. 12.5) ---
+  const pubFloor = new THREE.Mesh(
+    new THREE.BoxGeometry(7.6, 0.04, 5.2),
+    new THREE.MeshStandardMaterial({
+      map: makeTileFloorTex("#0d2820", "#0a2019", "#071611", 6, 4),
+      roughness: 0.8,
+    })
+  );
+  pubFloor.position.set(-6.4, 0.185, 9.8);
+  pubFloor.receiveShadow = true;
+  scene.add(pubFloor);
+  addPartitionWithDoor(scene, -10.2, -2.6, 7.2, -6.4, 2.0, 2.2, true, "#10b981");
+  const pubNeon = solid(7.4, 0.11, 0.2, "#10b981", "#10b981", 0.85);
+  pubNeon.position.set(-6.4, 2.38, 7.2);
+  const pubSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.4, 0.62),
+    new THREE.MeshBasicMaterial({ map: makeSignTex("PUBLISH DEPT • PJ", "PJ-API • PJ-STAT", "#10b981") })
+  );
+  pubSign.position.set(-6.4, 2.78, 7.28);
+
+  const bcastTex = makeScreenTex("broadcast");
+  // PJ Lead Broadcast Console + 2 Sub-Agent Desks (PJ-API & PJ-STAT)
+  scene.add(
+    pubNeon,
+    pubSign,
+    makeDesk(-6.4, 8.55, 0, "#064e3b", bcastTex, true),
+    makeOfficeChair(-6.4, 9.75, Math.PI, "#047857"),
+    makeDesk(-8.35, 10.65, 0, "#063b2d", bcastTex, false),
+    makeOfficeChair(-8.35, 11.7, Math.PI, "#059669"),
+    makeDesk(-4.45, 10.65, 0, "#063b2d", bcastTex, false),
+    makeOfficeChair(-4.45, 11.7, Math.PI, "#059669")
+  );
+
+  // PJ's 4 Glowing Platform Upload Signal Towers (YT, TT, IG, FB) right inside Publishing Dept!
+  const signalBeams: THREE.Mesh[] = [];
+  ["#ef4444", "#06b6d4", "#ec4899", "#3b82f6"].forEach((col, i) => {
+    const pz = 8.0 + i * 0.68;
+    const px = -9.6;
+    const base = solid(0.28, 0.38, 0.28, "#1e293b");
+    base.position.set(px, 0.35, pz);
+    const mast = solid(0.09, 1.25, 0.09, col, col, 0.7);
+    mast.position.set(px, 1.15, pz);
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.05, 0.14, 1.6, 6),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.22 })
     );
-    fl.position.set(off.x, 0.185, 9.8);
-    fl.receiveShadow = true;
-    scene.add(fl);
-    addPartitionWithDoor(scene, off.x - off.w / 2, off.x + off.w / 2, 7.2, off.x, 1.8, 2.0, true, off.accent);
-    const sgn = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.6, 0.58),
-      new THREE.MeshBasicMaterial({ map: makeSignTex(off.name, "READY", off.accent) })
-    );
-    sgn.position.set(off.x, 2.42, 7.28);
-    scene.add(
-      sgn,
-      makeDesk(off.x - 1.6, 9.5, 0, "#1e293b", standbyTex, false),
-      makeOfficeChair(off.x - 1.6, 10.8, Math.PI, "#334155"),
-      makeDesk(off.x + 1.6, 9.5, 0, "#1e293b", standbyTex, false),
-      makeOfficeChair(off.x + 1.6, 10.8, Math.PI, "#334155")
-    );
+    beam.position.set(px, 2.4, pz);
+    scene.add(base, mast, beam);
+    signalBeams.push(beam);
   });
+
+  const standbyTex = makeScreenTex("standby");
 
   // --- 4C-2. R&D ENGINEERING LAB — PALERMO (x: 2.5 .. 9.9, z: 7.2 .. 12.5) ---
   const rdFloor = new THREE.Mesh(
@@ -929,7 +987,7 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
   addPartitionWithDoor(scene, 10.1, 17.5, 7.2, 13.8, 1.8, 2.0, true, "#f59e0b");
   const off3Sign = new THREE.Mesh(
     new THREE.PlaneGeometry(3.2, 0.58),
-    new THREE.MeshBasicMaterial({ map: makeSignTex("OFFICE 03", "READY • CH 03 / ANALYTICS", "#f59e0b") })
+    new THREE.MeshBasicMaterial({ map: makeSignTex("3D ANIMATION DEPT", "READY • BLENDER CH 03", "#f59e0b") })
   );
   off3Sign.position.set(13.8, 2.42, 7.28);
   scene.add(

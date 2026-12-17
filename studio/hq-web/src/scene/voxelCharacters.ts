@@ -128,9 +128,39 @@ export function buildVoxelCharacter(avatarType: AvatarType | string, accentHex: 
       beard: "#2b1d15",
       goggles: "#84cc16", // Glowing lime engineering HUD visor
     },
+    sub_scout: {
+      skin: "#e2b898",
+      hair: "#1e293b",
+      jacket: "#0369a1", // Scouting squad cyan vest
+      shirt: "#bae6fd",
+      pants: "#0f172a",
+      shoes: "#0c1220",
+      headphones: "#38bdf8",
+    },
+    sub_edit: {
+      skin: "#e6be9e",
+      hair: "#271b14",
+      jacket: "#5b21b6", // Editing squad purple studio hoodie
+      shirt: "#e9d5ff",
+      pants: "#18181b",
+      shoes: "#090d16",
+      headphones: "#c084fc",
+    },
+    sub_pub: {
+      skin: "#dfb290",
+      hair: "#1c1917",
+      jacket: "#047857", // Publishing squad emerald ops jacket
+      shirt: "#d1fae5",
+      pants: "#111827",
+      shoes: "#090d16",
+      goggles: "#34d399",
+    },
   };
 
   const p = palettes[avatarType] ?? palettes.rio;
+  if (String(avatarType).startsWith("sub_")) {
+    root.scale.setScalar(0.88);
+  }
 
   // --- LEGS (pivoted at hip y = 0.62) ---
   const leftLeg = new THREE.Group();

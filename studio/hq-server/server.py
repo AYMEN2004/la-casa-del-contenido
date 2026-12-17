@@ -36,7 +36,13 @@ OUTPUT_DIR = STUDIO_DIR / "output"
 
 sys.path.insert(0, str(AGENTS_DIR))
 from agent_chat import clear_private_chat, get_private_chat, send_private_chat  # noqa: E402
-from bus import EVENTS_PATH, StudioBus, get_default_channel_slug, load_studio_config  # noqa: E402
+from bus import (  # noqa: E402
+    DEPARTMENT_SUBAGENTS,
+    EVENTS_PATH,
+    StudioBus,
+    get_default_channel_slug,
+    load_studio_config,
+)
 from dev_engineer_agent import (  # noqa: E402
     ECOSYSTEM_LAST_PATH,
     discard_proposal,
@@ -92,6 +98,8 @@ def get_crew_roster() -> dict[str, dict[str, Any]]:
         "ceo": {
             "name": "The Professor",
             "subtitle": "CEO & Mastermind",
+            "department": "executive",
+            "is_subagent": False,
             "office": "hq_ceo",
             "home_station": "ceo_desk",
             "accent": "#e11d48",
@@ -100,57 +108,84 @@ def get_crew_roster() -> dict[str, dict[str, Any]]:
         },
         "content-advisor": {
             "name": "Luke",
-            "subtitle": "Content Creator Advisor",
+            "subtitle": "Head of Strategy Dept",
+            "department": "strategy",
+            "is_subagent": False,
             "office": "hq_advisor",
             "home_station": "advisor_desk",
             "accent": "#f59e0b",
             "avatar_type": "berlin",
-            "bio": "Master strategist powered by the content-creator skill. Crafts titles, hooks, captions, and delegates tickets to Flow and Channel Offices.",
+            "bio": "Head of Strategy Department. Crafts titles, hooks, captions, reads live stats from PJ, and dispatches briefs to SIMO & Flow.",
         },
         "shared-flow-agent": {
             "name": "Flow",
-            "subtitle": "External AI Studio (Omni + Nano Banana)",
+            "subtitle": "Head of AI Generation Lab",
+            "department": "ai_lab",
+            "is_subagent": False,
             "office": "shared_ai",
             "home_station": "flow_studio",
             "accent": "#06b6d4",
             "avatar_type": "nairobi",
-            "bio": "Runs the standalone External AI Generation Lab outside all channel offices. Forges viral AI hooks with Omni 1.2 Flash & Nano Banana 2.1.",
+            "bio": "Leads the standalone External AI Generation Lab outside all channel offices. Forges viral AI hooks & visual assets.",
         },
         f"{slug}-scraper": {
             "name": "SIMO",
-            "subtitle": "Clip Scout (TikTok & Instagram)",
-            "office": ch_id,
+            "subtitle": "Head of Scouting Dept",
+            "department": "scouting",
+            "is_subagent": False,
+            "office": "dept_scouting",
             "home_station": "scout_terminal",
             "accent": "#38bdf8",
             "avatar_type": "rio",
-            "bio": f"Inside {display} studio. Scans TikTok & Instagram in parallel using vidIQ trend signals, filters AI slop, and visually reviews finalists via compact 6-frame storyboards.",
+            "bio": f"Leads the Scouting Department (with sub-agents SIMO-TT & SIMO-DL). Hunts fresh viral clips across TikTok & Instagram and hands verified batches to SYC.",
         },
         f"{slug}-editor": {
             "name": "SYC",
-            "subtitle": "Remotion Video Editor",
-            "office": ch_id,
+            "subtitle": "Head of Editing Dept",
+            "department": "editing",
+            "is_subagent": False,
+            "office": "dept_editing",
             "home_station": "edit_bay",
             "accent": "#a855f7",
             "avatar_type": "denver",
-            "bio": f"Inside {display} studio. Compiles strictly 5 clips into the compact solid-black Remotion layout and runs -14 LUFS audio & FFmpeg QC.",
+            "bio": f"Leads the Editing Department (with sub-agents SYC-REN & SYC-QC). Directs 12-frame Vision edits, Remotion renders, -14 LUFS QC & SHA-256 handoff to PJ.",
         },
         f"{slug}-publisher": {
             "name": "PJ",
-            "subtitle": "Multi-Platform Publisher",
-            "office": ch_id,
+            "subtitle": "Head of Publishing Dept",
+            "department": "publishing",
+            "is_subagent": False,
+            "office": "dept_publishing",
             "home_station": "upload_tower",
             "accent": "#10b981",
             "avatar_type": "helsinki",
-            "bio": f"Inside {display} studio. Broadcasts verified Shorts to YouTube, TikTok, Instagram Reels & Facebook Reels via Zero-Chrome APIs, France Relay, or Safe Drafts.",
+            "bio": f"Leads the Publishing Department (with sub-agents PJ-API & PJ-STAT). Dispatches Shorts via Zero-Chrome APIs & France Relay and feeds live stats back to Luke.",
         },
         "systems-engineer": {
             "name": "Palermo",
-            "subtitle": "Systems Engineer (Harness² R&D)",
+            "subtitle": "Head of R&D Engineering",
+            "department": "rd",
+            "is_subagent": False,
             "office": "hq_rd",
             "home_station": "rd_lab",
             "accent": "#84cc16",
             "avatar_type": "palermo",
             "bio": "Chief Systems Engineer, Harness² R&D & On-Demand Ecosystem Researcher. Audits real studio logs & owner taste, checks skills.sh + GitHub only when needed, and prototypes approved builds in isolated Git worktrees.",
+        },
+        **{
+            w["agent_id"]: {
+                "name": w["name"],
+                "subtitle": w["subtitle"],
+                "department": w["parent_dept"],
+                "is_subagent": True,
+                "office": f"dept_{w['parent_dept']}",
+                "home_station": w["station"],
+                "accent": w["accent"],
+                "avatar_type": w["avatar_type"],
+                "bio": f"Specialist sub-agent inside the {w['parent_dept'].title()} Department ({w['subtitle']}).",
+            }
+            for workers in DEPARTMENT_SUBAGENTS.values()
+            for w in workers
         },
     }
 
@@ -324,6 +359,7 @@ def build_full_snapshot() -> dict[str, Any]:
         "recent_jobs": snap.get("recent_jobs", []),
         "recent_uploads": snap.get("recent_uploads", []),
         "recent_events": read_recent_events(50),
+        "dept_messages": snap.get("dept_messages", []),
         "videos": list_rendered_videos(),
         "meeting": _load_latest_meeting_if_idle(),
         "scheduler": get_scheduler_snapshot(),
@@ -695,6 +731,13 @@ async def api_push_event(event: dict[str, Any]) -> dict[str, Any]:
     """Instant real-time event hook called by StudioBus.emit()."""
     meta = get_crew_roster().get(event.get("agent_id", ""), {})
     await ws_manager.broadcast({"type": "event", "event": {**event, **meta}})
+    return {"ok": True}
+
+
+@app.post("/api/dept/message")
+async def api_push_dept_message(message: dict[str, Any]) -> dict[str, Any]:
+    """Instant real-time inter-department communication hook (fires 3D flying data packet + FEED log!)."""
+    await ws_manager.broadcast({"type": "dept_message", "message": message})
     return {"ok": True}
 
 

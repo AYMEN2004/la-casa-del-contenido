@@ -554,18 +554,47 @@ def run_editor(
         "editor",
         "edit_bay",
         "working",
-        f"Rendering {total_planned}s 1080x1920 Short in Remotion (8-core fast + -14 LUFS)...",
+        f"Dispatched SYC-REN to render {total_planned}s 1080x1920 Short in Remotion...",
         progress=0.48,
+    )
+    bus.emit(
+        "edit-render-worker",
+        ch["channel_id"],
+        "sub_edit",
+        "edit_sub_1",
+        "working",
+        f"Rendering {total_planned}s 1080x1920 Remotion master for '{title}'...",
+        progress=0.45,
     )
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout)[-800:]
+        bus.emit("edit-render-worker", ch["channel_id"], "sub_edit", "edit_sub_1", "error", f"Render failed: {err[:120]}")
         if detect_quota_error(err):
             bus.emit(agent_id, ch["channel_id"], "editor", "edit_bay", "paused_quota", err[:160])
             return EXIT_QUOTA_PAUSED, {"ok": False, "paused_quota": True, "error": err}
         bus.upsert_job(jid, ch["channel_id"], date.today().isoformat(), title, "render_failed", current_stage="editor", manifest_path=str(manifest_path))
         bus.emit(agent_id, ch["channel_id"], "editor", "edit_bay", "error", f"Render failed: {err[:160]}")
         return 1, {"ok": False, "job_id": jid, "error": err}
+
+    bus.emit(
+        "edit-render-worker",
+        ch["channel_id"],
+        "sub_edit",
+        "edit_sub_1",
+        "done",
+        f"Rendered {total_planned}s master MP4 -> handing to SYC-QC",
+        progress=1.0,
+    )
+    bus.emit(
+        "edit-qc-worker",
+        ch["channel_id"],
+        "sub_edit",
+        "edit_sub_2",
+        "working",
+        "Verifying -14 LUFS loudness, frame integrity & locking SHA-256...",
+        progress=0.65,
+    )
 
     qc = {}
     out_text = proc.stdout.strip()
@@ -601,17 +630,36 @@ def run_editor(
                 job_id=jid,
             )
 
+    out_file = Path(manifest["outputPath"])
+    out_sha256 = _file_sha256(out_file) if (not dry_run and out_file.exists()) else None
+    bus.emit(
+        "edit-qc-worker",
+        ch["channel_id"],
+        "sub_edit",
+        "edit_sub_2",
+        "done",
+        f"QC passed ({qc.get('duration_sec', '?')}s, {qc.get('size_mb', '?')} MB) · SHA-256 locked",
+        progress=1.0,
+    )
     bus.emit(
         agent_id,
         ch["channel_id"],
         "editor",
         "edit_bay",
         "done",
-        f"QC passed ({qc.get('duration_sec', '?')}s, {qc.get('size_mb', '?')} MB — build-ups preserved)",
+        f"SYC-REN & SYC-QC passed ({qc.get('duration_sec', '?')}s, {qc.get('size_mb', '?')} MB)",
         progress=1.0,
     )
-    out_file = Path(manifest["outputPath"])
-    out_sha256 = _file_sha256(out_file) if (not dry_run and out_file.exists()) else None
+    bus.send_dept_message(
+        "editing",
+        "SYC",
+        "publishing",
+        "PJ",
+        "qc_pass",
+        f"Rendered & QC-locked '{title}' ({qc.get('duration_sec', '?')}s, {qc.get('size_mb', '?')} MB) -> Publishing Dept",
+        job_id=jid,
+        payload={"channel": ch["slug"], "output_mp4": str(out_file)},
+    )
     return 0, {
         "ok": True,
         "job_id": jid,

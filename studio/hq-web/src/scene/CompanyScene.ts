@@ -17,7 +17,18 @@ import {
 import { createLiveBoards, type LiveBoards } from "./liveBoards";
 import { buildVoxelCharacter, type VoxelCharacterRig } from "./voxelCharacters";
 
-type ZoneId = "prof" | "advisor" | "meeting" | "flow" | "lona" | "rd" | "gaming" | "cafe" | "restroom";
+type ZoneId =
+  | "prof"
+  | "advisor"
+  | "meeting"
+  | "flow"
+  | "scout"
+  | "edit"
+  | "publish"
+  | "rd"
+  | "gaming"
+  | "cafe"
+  | "restroom";
 
 interface ManagedAgent {
   record: AgentRecord;
@@ -48,7 +59,10 @@ const CAMERA_PRESETS: Record<
   professor: { pos: [-1, 15, 2], target: [-9.2, 1.3, -9.2], zoom: 1.9 },
   meeting: { pos: [14, 15, 2], target: [3.6, 1.2, -9.2], zoom: 1.95 },
   flow: { pos: [23, 15, 2], target: [13.3, 1.2, -8.8], zoom: 2.0 },
-  channel1: { pos: [1, 15, 13], target: [-9.1, 1.0, 1.8], zoom: 1.8 },
+  channel1: { pos: [1, 15, 13], target: [-9.1, 1.0, 1.8], zoom: 1.75 },
+  scout: { pos: [-4, 14, 11], target: [-13.05, 1.0, 1.8], zoom: 2.15 },
+  edit: { pos: [4, 14, 11], target: [-5.4, 1.0, 1.8], zoom: 2.15 },
+  publish: { pos: [3, 14, 19], target: [-6.4, 1.0, 9.8], zoom: 2.15 },
   rd: { pos: [15, 15, 19], target: [6.2, 1.1, 9.8], zoom: 2.0 },
   lounge: { pos: [18, 16, 14], target: [8.8, 1.0, 1.8], zoom: 1.7 },
 };
@@ -69,7 +83,9 @@ function zoneOf(spot: string): ZoneId {
   if (spot.startsWith("meeting_")) return "meeting";
   if (spot === "flow_studio") return "flow";
   if (spot === "rd_lab") return "rd";
-  if (spot === "scout_terminal" || spot === "edit_bay" || spot === "upload_tower") return "lona";
+  if (spot === "scout_terminal" || spot.startsWith("scout_sub_")) return "scout";
+  if (spot === "edit_bay" || spot.startsWith("edit_sub_")) return "edit";
+  if (spot === "upload_tower" || spot.startsWith("pub_sub_")) return "publish";
   if (spot.startsWith("arcade_") || spot === "gaming_couch" || spot === "ping_pong") return "gaming";
   if (spot.startsWith("cafe_")) return "cafe";
   return "restroom";
@@ -162,13 +178,36 @@ function exitSpotToMainHall(spot: string): [number, number][] {
         [-0.5, 6.2],
         [-0.5, -3.5],
       ];
-    // Office 01 (Channel Studio): walk along rear aisle z = 4.2, out east doorway to vertical hall x = -0.5!
+    // Dedicated Scouting Dept (SIMO): walk around right side of lead desk -> north door (-13.05, -2.0) -> main hall z = -3.5
     case "scout_terminal":
-    case "edit_bay":
-    case "upload_tower":
+    case "scout_sub_1":
+    case "scout_sub_2":
       return [
-        [STATION_COORDS[spot].x, 4.2],
-        [-0.5, 4.2],
+        [-11.3, 1.5],
+        [-11.3, -0.9],
+        [-13.05, -2.0],
+        [-13.05, -3.5],
+      ];
+    // Dedicated Editing Dept (SYC): walk around right side of lead desk -> north door (-5.4, -2.0) -> main hall z = -3.5
+    case "edit_bay":
+    case "edit_sub_1":
+    case "edit_sub_2":
+      return [
+        [-3.7, 1.5],
+        [-3.7, -0.9],
+        [-5.4, -2.0],
+        [-5.4, -3.5],
+      ];
+    // Dedicated Publishing Dept (PJ): walk around right side of console -> north door (-6.4, 7.2) -> south hall z = 6.2 -> vertical hall x = -0.5
+    case "upload_tower":
+    case "pub_sub_1":
+    case "pub_sub_2":
+      return [
+        [-4.8, 9.75],
+        [-4.8, 8.0],
+        [-6.4, 7.2],
+        [-6.4, 6.2],
+        [-0.5, 6.2],
         [-0.5, -3.5],
       ];
     // Gaming Lounge: clear center aisle z = 1.6 -> vertical hall x = -0.5
@@ -221,23 +260,12 @@ function buildCollisionFreePath(
   const zB = zoneOf(toSpot);
   const pts: [number, number][] = [];
 
-  if (zA === "lona" && zB === "lona") {
-    // Move neatly along the behind-chair aisle inside Office 01
-    pts.push([fromPos.x, 4.2], [target.x, 4.2]);
-  } else if (zA === "lona" && zB === "gaming") {
-    pts.push([fromPos.x, 4.2], [-0.5, 4.2], [-0.5, 1.6], [target.x, 1.6]);
-  } else if (zA === "gaming" && zB === "lona") {
-    pts.push([fromPos.x, 1.6], [-0.5, 1.6], [-0.5, 4.2], [target.x, 4.2]);
-  } else if (zA === "lona" && zB === "restroom") {
-    pts.push([fromPos.x, 4.2], [-0.5, 4.2], [-0.5, 6.2], [-12.6, 6.2], [-12.6, 7.2]);
-  } else if (zA === "restroom" && zB === "lona") {
-    pts.push([-12.6, 7.2], [-12.6, 6.2], [-0.5, 6.2], [-0.5, 4.2], [target.x, 4.2]);
-  } else if (zA === "gaming" && zB === "cafe") {
+  if (zA === "gaming" && zB === "cafe") {
     pts.push([fromPos.x, 1.6], [9.4, 1.6], [target.x, 1.6]);
   } else if (zA === "cafe" && zB === "gaming") {
     pts.push([fromPos.x, 1.6], [9.4, 1.6], [target.x, 1.6]);
   } else {
-    // Route cleanly through main central hallway (z = -3.5)
+    // Route cleanly through main central hallway (z = -3.5) so NO agent ever clips through separate department walls!
     pts.push(...exitSpotToMainHall(fromSpot));
     const entry = [...exitSpotToMainHall(toSpot)].reverse();
     pts.push(...entry);
@@ -615,6 +643,46 @@ export class CompanyScene {
     });
   }
 
+  public launchDeptPacket(fromDept: string, toDept: string, colorHex?: string): void {
+    const deptStation: Record<string, string> = {
+      executive: "ceo_desk",
+      strategy: "advisor_desk",
+      ai_lab: "flow_studio",
+      scouting: "scout_terminal",
+      editing: "edit_bay",
+      publishing: "upload_tower",
+      rd: "rd_lab",
+    };
+    const deptColor: Record<string, string> = {
+      executive: "#e11d48",
+      strategy: "#f59e0b",
+      ai_lab: "#06b6d4",
+      scouting: "#38bdf8",
+      editing: "#a855f7",
+      publishing: "#10b981",
+      rd: "#84cc16",
+    };
+    const sKey = deptStation[fromDept.toLowerCase()];
+    const eKey = deptStation[toDept.toLowerCase()];
+    if (!sKey || !eKey || sKey === eKey) return;
+    const s = STATION_COORDS[sKey];
+    const e = STATION_COORDS[eKey];
+    if (!s || !e) return;
+    const col = colorHex || deptColor[fromDept.toLowerCase()] || "#22d3ee";
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.36, 0.36),
+      new THREE.MeshBasicMaterial({ color: col })
+    );
+    mesh.position.set(s.x, 1.75, s.z);
+    this.scene.add(mesh);
+    this.packets.push({
+      mesh,
+      start: new THREE.Vector3(s.x, 1.75, s.z),
+      end: new THREE.Vector3(e.x, 1.75, e.z),
+      t: 0,
+    });
+  }
+
   private spawnHandoffPacket(rec: AgentRecord): void {
     let r: [string, string, string] | undefined;
     if (rec.agent_id === "content-advisor") {
@@ -625,14 +693,27 @@ export class CompanyScene {
       r = ["ceo_desk", "rd_lab", "#84cc16"];
     } else if (rec.role === "scraper" || rec.agent_id.endsWith("-scraper")) {
       r = ["advisor_desk", "scout_terminal", "#f59e0b"];
+    } else if (rec.agent_id === "scout-tt-worker") {
+      r = ["scout_terminal", "scout_sub_1", "#38bdf8"];
+    } else if (rec.agent_id === "scout-dl-worker") {
+      r = ["scout_terminal", "scout_sub_2", "#0ea5e9"];
     } else if (rec.role === "editor" || rec.agent_id.endsWith("-editor")) {
       r = ["scout_terminal", "edit_bay", "#a855f7"];
+    } else if (rec.agent_id === "edit-render-worker") {
+      r = ["edit_bay", "edit_sub_1", "#a855f7"];
+    } else if (rec.agent_id === "edit-qc-worker") {
+      r = ["edit_bay", "edit_sub_2", "#c084fc"];
     } else if (rec.role === "publisher" || rec.agent_id.endsWith("-publisher")) {
       r = ["edit_bay", "upload_tower", "#10b981"];
+    } else if (rec.agent_id === "pub-api-worker") {
+      r = ["upload_tower", "pub_sub_1", "#10b981"];
+    } else if (rec.agent_id === "pub-stats-worker") {
+      r = ["upload_tower", "pub_sub_2", "#34d399"];
     }
     if (!r) return;
     const s = STATION_COORDS[r[0]];
     const e = STATION_COORDS[r[1]];
+    if (!s || !e) return;
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(0.3, 0.3, 0.3),
       new THREE.MeshBasicMaterial({ color: r[2] })
@@ -917,8 +998,8 @@ export class CompanyScene {
           rig.head.rotation.y = Math.sin(t * 2.8) * 0.18;
           rig.head.rotation.x = 0.08;
         } else {
-          // RARE, REALISTIC IDLE BREAKS ONLY (Stay at own desk ~80% of the time; NEVER enter Meeting Room!)
-          if (!isAlert && !anyTaskRunning) {
+          // RARE, REALISTIC IDLE BREAKS ONLY (Leads only — sub-agents stay stationed in their department!)
+          if (!isAlert && !anyTaskRunning && !record.is_subagent) {
             ag.idleTimer -= dt;
             if (ag.idleTimer <= 0) {
               const home = ag.record.home_station || "ceo_desk";

@@ -14,7 +14,10 @@ export type AvatarType =
   | "rio"
   | "denver"
   | "helsinki"
-  | "palermo";
+  | "palermo"
+  | "sub_scout"
+  | "sub_edit"
+  | "sub_pub";
 
 export interface AgentRecord {
   agent_id: string;
@@ -28,11 +31,26 @@ export interface AgentRecord {
   updated_at: string;
   name: string;
   subtitle: string;
+  department?: string;
+  is_subagent?: boolean;
   office: string;
   home_station: string;
   accent: string;
   avatar_type: AvatarType | string;
   bio: string;
+}
+
+export interface DeptMessage {
+  id?: number;
+  ts: string;
+  job_id?: string;
+  from_dept: string;
+  from_agent: string;
+  to_dept: string;
+  to_agent: string;
+  kind: string;
+  summary: string;
+  payload?: Record<string, unknown>;
 }
 
 export interface LiveEvent {
@@ -161,6 +179,7 @@ export interface StudioSnapshot {
     updated_at: string;
   }>;
   recent_events: LiveEvent[];
+  dept_messages?: DeptMessage[];
   videos: VideoAsset[];
   meeting?: MeetingState;
   scheduler?: SchedulerSnapshot;
@@ -369,5 +388,8 @@ export type CameraPreset =
   | "meeting"
   | "flow"
   | "channel1"
+  | "scout"
+  | "edit"
+  | "publish"
   | "rd"
   | "lounge";

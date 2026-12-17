@@ -1558,12 +1558,30 @@ def run_scraper(
         )
 
     if len(raw_candidates) < needed_normal * 3:
+        bus.emit(
+            "scout-tt-worker",
+            ch["channel_id"],
+            "sub_scout",
+            "scout_sub_1",
+            "working",
+            f"Crawling TikTok + IG in parallel for '{topic}'...",
+            progress=0.35,
+        )
         scanned = parallel_scan_platforms(ch, queries, requested_sources)
         for it in scanned:
             u = it["url"].split("?")[0]
             if u not in seen_u:
                 seen_u.add(u)
                 raw_candidates.append(it)
+        bus.emit(
+            "scout-tt-worker",
+            ch["channel_id"],
+            "sub_scout",
+            "scout_sub_1",
+            "done",
+            f"Harvested {len(scanned)} viral candidate URLs -> SIMO",
+            progress=1.0,
+        )
     tt_cnt = sum(1 for c in raw_candidates if c["platform"] == "tiktok")
     ig_cnt = sum(1 for c in raw_candidates if c["platform"] == "instagram")
 
@@ -1573,8 +1591,17 @@ def run_scraper(
         "scraper",
         "scout_terminal",
         "working",
-        f"Parallel scan found {tt_cnt} TikTok + {ig_cnt} Instagram -> scoring viral stats{vidiq_tag}...",
+        f"Parallel scan found {tt_cnt} TikTok + {ig_cnt} Instagram -> dispatching SIMO-DL{vidiq_tag}...",
         progress=0.42,
+    )
+    bus.emit(
+        "scout-dl-worker",
+        ch["channel_id"],
+        "sub_scout",
+        "scout_sub_2",
+        "working",
+        f"Probing metadata & scoring fresh viral velocity on {len(raw_candidates)} links...",
+        progress=0.3,
     )
 
     min_clip_sec = float(ch["scraping"].get("min_clip_sec", 3.0))
@@ -1584,12 +1611,21 @@ def run_scraper(
     )
 
     bus.emit(
+        "scout-dl-worker",
+        ch["channel_id"],
+        "sub_scout",
+        "scout_sub_2",
+        "working",
+        f"Downloading finalists & building 6-frame storyboards (filtered {len(rejected)})...",
+        progress=0.72,
+    )
+    bus.emit(
         agent_id,
         ch["channel_id"],
         "scraper",
         "scout_terminal",
         "working",
-        f"Downloading finalists & generating 6-frame visual storyboards (filtered {len(rejected)} AI/off-topic)...",
+        f"SIMO-DL downloading finalists & building storyboards (filtered {len(rejected)} AI/off-topic)...",
         progress=0.7,
     )
 
@@ -1857,13 +1893,32 @@ def apply_vision_verdict(manifest_path: Path, verdict_path: Path) -> dict[str, A
         manifest_path.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
         plats = ", ".join(sorted({c["platform"] for c in final_clips}))
         bus.emit(
+            "scout-dl-worker",
+            ch["channel_id"],
+            "sub_scout",
+            "scout_sub_2",
+            "done",
+            f"Packaged {len(final_clips)}/{needed} verified clips for handoff",
+            progress=1.0,
+        )
+        bus.emit(
             agent_id,
             ch["channel_id"],
             "scraper",
-            "edit_bay",
+            "scout_terminal",
             "done",
-            f"Vision-verified {len(final_clips)}/{needed} '{state['topic']}' clips ({plats}) -> ready for SYC",
+            f"Vision-verified {len(final_clips)}/{needed} '{state['topic']}' clips ({plats}) -> handed off to SYC",
             progress=1.0,
+        )
+        bus.send_dept_message(
+            "scouting",
+            "SIMO",
+            "editing",
+            "SYC",
+            "handoff",
+            f"Verified {len(final_clips)}/{needed} '{state['topic']}' clips ({plats}) -> handed off to Editing Dept",
+            job_id=state["job_id"],
+            payload={"channel": ch["slug"], "clips_count": len(final_clips)},
         )
         return {
             "ok": True,

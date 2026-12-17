@@ -463,7 +463,7 @@ def run_publisher(
     total_steps = max(1, len(targets))
     done_steps = 0
 
-    # PHASE 1: Zero-Chrome Direct Python API Uploads (NEVER launches Chrome!)
+    # PHASE 1: Zero-Chrome Direct Python API Uploads (dispatched to sub-agent PJ-API!)
     for plat in api_targets:
         base_prog = done_steps / total_steps
         bus.emit(
@@ -472,8 +472,17 @@ def run_publisher(
             "publisher",
             "upload_tower",
             "working",
-            f"Uploading to {plat.upper()} via Direct API (0 Chrome)...",
+            f"Dispatched PJ-API to upload {plat.upper()} (0 Chrome)...",
             progress=base_prog,
+        )
+        bus.emit(
+            "pub-api-worker",
+            ch["channel_id"],
+            "sub_pub",
+            "pub_sub_1",
+            "working",
+            f"Streaming MP4 to {plat.upper()} API (0 Chrome)...",
+            progress=max(0.15, base_prog),
         )
         try:
             if plat == "youtube":
@@ -576,6 +585,16 @@ def run_publisher(
     any_human = any(r.get("needs_human") for r in results)
     api_count = sum(1 for r in results if r.get("ok") and r.get("backend"))
     suffix = f" ({api_count} via 0-Chrome API)" if api_count else ""
+    if api_targets:
+        bus.emit(
+            "pub-api-worker",
+            ch["channel_id"],
+            "sub_pub",
+            "pub_sub_1",
+            "done" if api_count > 0 else "warning",
+            f"Completed {api_count}/{len(api_targets)} Zero-Chrome API upload(s)",
+            progress=1.0,
+        )
     bus.emit(
         agent_id,
         ch["channel_id"],

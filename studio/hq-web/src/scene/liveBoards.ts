@@ -120,7 +120,8 @@ export function createLiveBoards(): LiveBoards {
     ctx.fillRect(12, 62, w - 24, 2);
 
     const list = agents.length > 0 ? agents : [];
-    list.slice(0, 7).forEach((ag, idx) => {
+    const leads = list.filter((a) => !a.is_subagent);
+    (leads.length > 0 ? leads : list).slice(0, 7).forEach((ag, idx) => {
       const y = 80 + idx * 23;
       ctx.fillStyle = idx % 2 === 0 ? "#0f172a" : "#111b2e";
       ctx.fillRect(12, y - 14, w - 24, 20);

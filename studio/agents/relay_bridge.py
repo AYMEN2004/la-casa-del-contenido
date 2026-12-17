@@ -235,11 +235,21 @@ def queue_video_for_france(
         "publisher",
         "upload_tower",
         "working",
-        f"Sending '{clean_title}' to France Relay Drive queue ({', '.join(plats)})...",
+        f"Dispatched PJ-API -> France Drive Relay ({', '.join(p.upper() for p in plats)})...",
         progress=0.1,
+    )
+    bus.emit(
+        "pub-api-worker",
+        ch["channel_id"],
+        "sub_pub",
+        "pub_sub_1",
+        "working",
+        f"Uploading '{clean_title}' to France Relay Drive queue...",
+        progress=0.15,
     )
 
     def _prog(frac: float, msg: str) -> None:
+        bus.emit("pub-api-worker", ch["channel_id"], "sub_pub", "pub_sub_1", "working", msg, progress=min(0.95, 0.15 + frac * 0.8))
         bus.emit(agent_id, ch["channel_id"], "publisher", "upload_tower", "working", msg, progress=min(0.92, 0.1 + frac * 0.8))
 
     # STEP 1: Upload full .mp4 binary first
@@ -277,12 +287,21 @@ def queue_video_for_france(
     save_relay_state(st)
 
     bus.emit(
+        "pub-api-worker",
+        ch["channel_id"],
+        "sub_pub",
+        "pub_sub_1",
+        "done",
+        f"Queued '{clean_title}' -> France Relay ({', '.join(p.upper() for p in plats)})",
+        progress=1.0,
+    )
+    bus.emit(
         agent_id,
         ch["channel_id"],
         "publisher",
         "upload_tower",
         "done",
-        f"Queued '{clean_title}' for France Relay ({', '.join(p.upper() for p in plats)})!",
+        f"PJ-API queued '{clean_title}' for France Relay ({', '.join(p.upper() for p in plats)})!",
         progress=1.0,
     )
     return {"ok": True, "job": manifest}
@@ -356,17 +375,29 @@ def sync_from_france() -> dict[str, Any]:
     st["last_sync_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     save_relay_state(st)
 
-    # 2. Pull latest multi-platform stats from Drive `stats/stats_latest.json`
+    # 2. Pull latest multi-platform stats from Drive `stats/stats_latest.json` via PJ-STAT!
     stats_updated = False
     s_files = drv.list_files(folders["stats_id"], name_equals="stats_latest.json", page_size=5)
     if s_files:
+        bus.emit("pub-stats-worker", "hq", "sub_pub", "pub_sub_2", "working", "Syncing live YT/IG/FB/TT stats from France...", progress=0.5)
         try:
             stats_doc = drv.download_json(s_files[0]["id"])
             if isinstance(stats_doc, dict) and stats_doc.get("channels") is not None:
                 _atomic_write_json(FRANCE_STATS_PATH, stats_doc)
                 stats_updated = True
-        except Exception:
-            pass
+                ch_cnt = len(stats_doc.get("channels") or {})
+                bus.emit("pub-stats-worker", "hq", "sub_pub", "pub_sub_2", "done", f"Synced live stats for {ch_cnt} channel(s) -> Luke", progress=1.0)
+                bus.send_dept_message(
+                    "publishing",
+                    "PJ-STAT",
+                    "strategy",
+                    "Luke",
+                    "stats_sync",
+                    f"Synced live multi-platform views & follower stats from France ({ch_cnt} channels) -> Strategy Dept",
+                    payload={"channels": list((stats_doc.get("channels") or {}).keys())},
+                )
+        except Exception as exc:
+            bus.emit("pub-stats-worker", "hq", "sub_pub", "pub_sub_2", "warning", f"Stats sync note: {str(exc)[:100]}", progress=1.0)
 
     return {
         "ok": True,
