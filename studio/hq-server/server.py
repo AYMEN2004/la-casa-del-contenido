@@ -1474,7 +1474,7 @@ async def api_strategy_lint_caption(req: StrategyLintRequest) -> JSONResponse:
 
 class GrokAskRequest(BaseModel):
     prompt: str
-    model: str = "grok-4.6"
+    model: str = "grok-4.7"
     permission_mode: str = "plan"
 
 

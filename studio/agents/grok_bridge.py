@@ -211,7 +211,7 @@ def get_luke_grok_intel_summary() -> str:
 def ask_grok_build(
     prompt: str,
     *,
-    model: str = "grok-4.6",
+    model: str = "grok-4.7",
     permission_mode: str = "plan",
     cwd: Path | None = None,
     timeout_sec: int = 120,
