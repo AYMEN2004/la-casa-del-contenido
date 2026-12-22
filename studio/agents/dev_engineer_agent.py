@@ -865,6 +865,46 @@ def rollback_proposal(proposal_id: str) -> dict[str, Any]:
         return {"ok": True, "reverted": sha, "proposal": prop, "store": store}
 
 
+def escalate_to_claude(
+    problem: str,
+    *,
+    target_agent: str = "claude-coder",
+    allow_edits: bool = False,
+    reset_session: bool = False,
+) -> dict[str, Any]:
+    """
+    Palermo -> Claude Specialist Escalation Line (`claude-coder`, `claude-3d-director`, `claude-security`).
+    Used when Palermo hits a complex engineering, 3D Blender, or security audit task that benefits from Claude Opus/Sonnet!
+    """
+    clean_prob = (problem or "").strip()
+    if not clean_prob:
+        raise ValueError("Provide a problem or engineering brief for Claude.")
+    from claude_bridge import ask_claude
+
+    _emit("working", f"Escalating task to Claude ({target_agent})...", progress=0.45)
+    prompt = (
+        f"ESCALATION FROM PALERMO (Chief Systems Engineer, La Casa del Contenido):\n"
+        f"{clean_prob}\n\n"
+        "Respond with a clear technical answer AND a short 1-2 sentence plain-English takeaway for the studio owner."
+    )
+    res = ask_claude(
+        prompt,
+        agent=target_agent,
+        caller="Palermo",
+        allow_edits=allow_edits,
+        allow_mcp=(target_agent == "claude-3d-director"),
+        reset_session=reset_session,
+    )
+    _emit(
+        "done" if res.get("ok") else "warning",
+        f"Claude ({target_agent} / {res.get('actual_model') or 'opus'}) responded!"
+        if res.get("ok")
+        else f"Claude escalation issue: {str(res.get('error') or '')[:100]}",
+        progress=1.0,
+    )
+    return res
+
+
 def discard_proposal(proposal_id: str) -> dict[str, Any]:
     with _RD_LOCK:
         store = load_rd_store()

@@ -1472,6 +1472,64 @@ async def api_strategy_lint_caption(req: StrategyLintRequest) -> JSONResponse:
     return JSONResponse(res)
 
 
+class ClaudeAskRequest(BaseModel):
+    prompt: str
+    agent: str = "claude-coder"
+    model: str | None = None
+    allow_edits: bool = False
+    allow_mcp: bool = False
+    reset_session: bool = False
+
+
+class PalermoEscalateRequest(BaseModel):
+    problem: str
+    target_agent: str = "claude-coder"
+    allow_edits: bool = False
+
+
+@app.get("/api/claude/status")
+async def api_claude_status() -> JSONResponse:
+    from claude_bridge import get_claude_status
+
+    return JSONResponse(await asyncio.to_thread(get_claude_status))
+
+
+@app.post("/api/claude/ask")
+async def api_claude_ask(req: ClaudeAskRequest) -> JSONResponse:
+    from claude_bridge import ask_claude
+
+    if not req.prompt.strip():
+        return JSONResponse({"ok": False, "error": "Prompt is required."}, status_code=400)
+    res = await asyncio.to_thread(
+        ask_claude,
+        req.prompt.strip(),
+        agent=req.agent or "claude-coder",
+        model=req.model,
+        caller="Antigravity",
+        allow_edits=bool(req.allow_edits),
+        allow_mcp=bool(req.allow_mcp),
+        reset_session=bool(req.reset_session),
+    )
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
+@app.post("/api/rd/escalate-claude")
+async def api_rd_escalate_claude(req: PalermoEscalateRequest) -> JSONResponse:
+    from dev_engineer_agent import escalate_to_claude
+
+    if not req.problem.strip():
+        return JSONResponse({"ok": False, "error": "Problem description is required."}, status_code=400)
+    res = await asyncio.to_thread(
+        escalate_to_claude,
+        req.problem.strip(),
+        target_agent=req.target_agent or "claude-coder",
+        allow_edits=bool(req.allow_edits),
+    )
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket) -> None:
     await ws_manager.connect(ws)
