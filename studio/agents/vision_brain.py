@@ -682,6 +682,7 @@ def ensure_agent_onboarded(
         "helsinki": "PJ (Multi-Platform Publisher — YouTube Shorts, TikTok, IG & FB Reels)",
         "palermo": "Palermo (Chief Systems Engineer, Harness² R&D & On-Demand Ecosystem Researcher)",
         "boss_voice": "Main Studio Agent (Mastermind — Boss's Two-Way Telegram Voice Partner for La Casa del Contenido)",
+        "scriptwriter_3d": "SCRIPT-3D (Channel 3 Viral 3D Story & Multi-Part Scriptwriter — In This Town / In This World)",
     }
     role_label = role_labels[agent_key]
     paths = [str(vault / rel) for rel in role_files if (vault / rel).exists()]

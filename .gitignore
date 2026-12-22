@@ -52,3 +52,10 @@ __pycache__/
 desktop.ini
 Thumbs.db
 .DS_Store
+
+# Channel 3 heavy binary 3D assets & renders (stored locally + Drive LaCasa_3D_Library)
+studio/3d-library/**/*.blend
+studio/3d-library/**/*.blend1
+studio/3d-library/**/*.png
+studio/3d-library/**/*.jpg
+studio/3d-library/**/*.exr
