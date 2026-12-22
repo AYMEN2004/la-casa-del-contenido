@@ -189,7 +189,7 @@ def get_crew_roster() -> dict[str, dict[str, Any]]:
                 "subtitle": w["subtitle"],
                 "department": w["parent_dept"],
                 "is_subagent": True,
-                "office": "hq_advisor" if w["parent_dept"] == "strategy" else ("hq_rd" if w["parent_dept"] == "rd" else f"dept_{w['parent_dept']}"),
+                "office": "hq_advisor" if w["parent_dept"] == "strategy" else ("hq_rd" if w["parent_dept"] == "rd" else ("dept_3d" if w["parent_dept"] == "3d_animation" else f"dept_{w['parent_dept']}")),
                 "home_station": w["station"],
                 "accent": w["accent"],
                 "avatar_type": w["avatar_type"],
@@ -1553,6 +1553,86 @@ async def api_rd_escalate_claude(req: PalermoEscalateRequest) -> JSONResponse:
         req.problem.strip(),
         target_agent=req.target_agent or "claude-coder",
         allow_edits=bool(req.allow_edits),
+    )
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
+class Ch3CharacterRequest(BaseModel):
+    name: str
+    skin: str
+    hair: str = ""
+    vibe: str = ""
+    reference_image: str = ""
+
+
+class Ch3ScriptGenerateRequest(BaseModel):
+    concept: str = ""
+    opener: str = "in_this_town"
+    tone: str = "auto"
+    total_parts: int = 2
+    ending_mode: str = "comment_choice_ab"
+
+
+class Ch3ScriptContinueRequest(BaseModel):
+    series_id: str
+    winning_choice: str
+    audience_comments: str = ""
+    is_final_part: bool | None = None
+
+
+@app.get("/api/ch3/scripts")
+async def api_ch3_scripts() -> JSONResponse:
+    from scriptwriter_3d_agent import get_channel3_state
+
+    return JSONResponse(await asyncio.to_thread(get_channel3_state))
+
+
+@app.post("/api/ch3/character")
+async def api_ch3_set_character(req: Ch3CharacterRequest) -> JSONResponse:
+    from scriptwriter_3d_agent import set_hero_character
+
+    if not req.name.strip() or not req.skin.strip():
+        return JSONResponse({"ok": False, "error": "Character name and skin are required."}, status_code=400)
+    res = await asyncio.to_thread(
+        set_hero_character,
+        req.name.strip(),
+        req.skin.strip(),
+        hair=req.hair.strip(),
+        vibe=req.vibe.strip(),
+        reference_image=req.reference_image.strip(),
+    )
+    return JSONResponse(res)
+
+
+@app.post("/api/ch3/scripts/generate")
+async def api_ch3_generate_script(req: Ch3ScriptGenerateRequest) -> JSONResponse:
+    from scriptwriter_3d_agent import generate_story_script
+
+    res = await asyncio.to_thread(
+        generate_story_script,
+        concept=req.concept.strip(),
+        opener=req.opener,
+        tone=req.tone,
+        total_parts=req.total_parts,
+        ending_mode=req.ending_mode,
+    )
+    await ws_manager.broadcast(build_full_snapshot())
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
+@app.post("/api/ch3/scripts/continue")
+async def api_ch3_continue_script(req: Ch3ScriptContinueRequest) -> JSONResponse:
+    from scriptwriter_3d_agent import continue_series_from_comments
+
+    if not req.series_id.strip() or not req.winning_choice.strip():
+        return JSONResponse({"ok": False, "error": "series_id and winning_choice are required."}, status_code=400)
+    res = await asyncio.to_thread(
+        continue_series_from_comments,
+        req.series_id.strip(),
+        req.winning_choice.strip(),
+        audience_comments=req.audience_comments.strip(),
+        is_final_part=req.is_final_part,
     )
     await ws_manager.broadcast(build_full_snapshot())
     return JSONResponse(res, status_code=200 if res.get("ok") else 400)

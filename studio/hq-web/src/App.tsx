@@ -341,6 +341,7 @@ export const App: React.FC = () => {
   }, [agents]);
 
   const resolveChatLeadId = (agentId: string): string => {
+    if (agentId.startsWith("claude-") || agentId === "scriptwriter-3d") return agentId;
     const target = agents.find((a) => a.agent_id === agentId);
     if (target?.is_subagent && target.department) {
       const lead = leadAgents.find((l) => l.department === target.department);
@@ -1530,7 +1531,7 @@ export const App: React.FC = () => {
             <div className="chat-shell">
               <div className="crew-chips">
                 {agents
-                  .filter((ag) => !ag.is_subagent || ag.agent_id.startsWith("claude-"))
+                  .filter((ag) => !ag.is_subagent || ag.agent_id.startsWith("claude-") || ag.agent_id === "scriptwriter-3d")
                   .map((ag) => (
                     <button
                       key={ag.agent_id}

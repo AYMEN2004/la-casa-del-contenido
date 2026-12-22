@@ -86,7 +86,7 @@ function zoneOf(spot: string): ZoneId {
   if (spot.startsWith("meeting_")) return "meeting";
   if (spot === "flow_studio") return "flow";
   if (spot === "rd_lab" || spot.startsWith("rd_sub_")) return "rd";
-  if (spot === "claude_3d_desk") return "dept3d";
+  if (spot === "claude_3d_desk" || spot === "script_3d_desk") return "dept3d";
   if (spot === "scout_terminal" || spot.startsWith("scout_sub_")) return "scout";
   if (spot === "edit_bay" || spot.startsWith("edit_sub_")) return "edit";
   if (spot === "upload_tower" || spot.startsWith("pub_sub_")) return "publish";
@@ -185,8 +185,9 @@ function exitSpotToMainHall(spot: string): [number, number][] {
         [-0.5, 6.2],
         [-0.5, -3.5],
       ];
-    // 3D Animation Dept (CLAUDE-3D): walk north through doorway (13.8, 7.2) -> south hall z = 6.2 -> vertical hall x = -0.5
+    // 3D Animation Dept (CLAUDE-3D + SCRIPT-3D): walk north through doorway (13.8, 7.2) -> south hall z = 6.2 -> vertical hall x = -0.5
     case "claude_3d_desk":
+    case "script_3d_desk":
       return [
         [13.8, 10.8],
         [13.8, 7.2],
@@ -715,6 +716,8 @@ export class CompanyScene {
       r = ["ceo_desk", "rd_lab", "#84cc16"];
     } else if (rec.agent_id === "claude-3d-director") {
       r = ["ceo_desk", "claude_3d_desk", "#f97316"];
+    } else if (rec.agent_id === "scriptwriter-3d") {
+      r = ["script_3d_desk", "claude_3d_desk", "#ec4899"];
     } else if (rec.agent_id === "claude-coder") {
       r = ["rd_lab", "rd_sub_1", "#fb923c"];
     } else if (rec.agent_id === "claude-security") {

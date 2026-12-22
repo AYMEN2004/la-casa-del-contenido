@@ -17,6 +17,7 @@ export type AvatarType =
   | "palermo"
   | "claude_3d"
   | "sub_claude"
+  | "sub_script3d"
   | "sub_strat"
   | "sub_scout"
   | "sub_edit"

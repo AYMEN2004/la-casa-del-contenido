@@ -90,7 +90,7 @@ def _session_slot(agent_key: str, channel_slug: str | None = None) -> str:
       existing slot (`berlin`, `rio`, `denver`) for backwards compatibility, and use strictly isolated
       `<agent>::<channel_slug>` slots for Channel 2, Channel 3, etc. so niches NEVER bleed together!
     """
-    if agent_key in ("palermo", "professor", "nairobi", "boss_voice"):
+    if agent_key in ("palermo", "professor", "nairobi", "boss_voice", "scriptwriter_3d"):
         return agent_key
     primary = get_default_channel_slug()
     slug = (channel_slug or "").strip()
@@ -197,6 +197,12 @@ def _role_vault_files(agent_key: str, vault: Path | None = None, channel_slug: s
             "memory/ACTIVE-CONTEXT.md",
             "studio/company-blueprint.md",
             ch_rel,
+            prof_rel,
+        ],
+        "scriptwriter_3d": [
+            "studio/agents/scriptwriter-3d-bible.md",
+            "studio/styles/ch3-in-this-town-3d.md",
+            "studio/channels/channel-03-3d-story.md",
             prof_rel,
         ],
     }

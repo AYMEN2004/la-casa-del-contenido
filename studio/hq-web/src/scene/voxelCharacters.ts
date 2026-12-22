@@ -182,6 +182,16 @@ export function buildVoxelCharacter(avatarType: AvatarType | string, accentHex: 
       shoes: "#090d16",
       goggles: "#34d399",
     },
+    sub_script3d: {
+      skin: "#e8c0a0",
+      hair: "#1e1b4b",
+      jacket: "#be185d", // 3D Story & Scriptwriter rose-magenta creative jacket
+      shirt: "#fce7f3",
+      pants: "#111827",
+      shoes: "#090d16",
+      glasses: true,
+      headphones: "#f472b6",
+    },
   };
 
   const p = palettes[avatarType] ?? palettes.rio;

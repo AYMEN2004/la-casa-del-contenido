@@ -803,6 +803,17 @@ DEPARTMENT_SUBAGENTS: dict[str, list[dict[str, str]]] = {
             "avatar_type": "sub_claude",
         },
     ],
+    "3d_animation": [
+        {
+            "agent_id": "scriptwriter-3d",
+            "name": "SCRIPT-3D",
+            "subtitle": "3D Story & Multi-Part Scriptwriter",
+            "parent_dept": "3d_animation",
+            "station": "script_3d_desk",
+            "accent": "#ec4899",
+            "avatar_type": "sub_script3d",
+        },
+    ],
 }
 
 

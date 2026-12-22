@@ -48,8 +48,9 @@ export const STATION_COORDS: Record<string, StationCoord> = {
   rd_sub_1: { x: 4.25, z: 11.7, facingY: Math.PI, seated: true, activity: "work" },
   rd_sub_2: { x: 8.15, z: 11.7, facingY: Math.PI, seated: true, activity: "work" },
 
-  // 3D Animation Dept (CLAUDE-3D — Opus 5.6 + Blender 5.3 + Colab GPU)
+  // 3D Animation Dept (CLAUDE-3D + SCRIPT-3D Story Writer)
   claude_3d_desk: { x: 12.2, z: 10.8, facingY: Math.PI, seated: true, activity: "work" },
+  script_3d_desk: { x: 15.4, z: 10.8, facingY: Math.PI, seated: true, activity: "work" },
 
   // Executive Meeting Room (7 well-spaced chairs around the walnut conference table — NEVER used for random idle!)
   meeting_1: { x: 0.65, z: -8.8, facingY: Math.PI / 2, seated: true, activity: "meeting" },
@@ -1007,7 +1008,7 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
   dept3dNeon.position.set(13.8, 2.38, 7.2);
   const off3Sign = new THREE.Mesh(
     new THREE.PlaneGeometry(3.4, 0.62),
-    new THREE.MeshBasicMaterial({ map: makeSignTex("3D DEPT • CLAUDE-3D", "OPUS 5.6 • BLENDER", "#f97316") })
+    new THREE.MeshBasicMaterial({ map: makeSignTex("3D DEPT • CLAUDE-3D", "BLENDER • SCRIPT-3D", "#f97316") })
   );
   off3Sign.position.set(13.8, 2.78, 7.28);
   scene.add(
@@ -1015,8 +1016,8 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
     off3Sign,
     makeDesk(12.2, 9.5, 0, "#2b1912", makeScreenTex("omni"), true),
     makeOfficeChair(12.2, 10.8, Math.PI, "#c2410c"),
-    makeDesk(15.4, 9.5, 0, "#1e293b", standbyTex, false),
-    makeOfficeChair(15.4, 10.8, Math.PI, "#334155")
+    makeDesk(15.4, 9.5, 0, "#2d1626", makeScreenTex("radar"), false),
+    makeOfficeChair(15.4, 10.8, Math.PI, "#be185d")
   );
 
   // Indoor Hallway Plants (polished corporate interior details)

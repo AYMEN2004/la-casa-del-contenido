@@ -66,6 +66,8 @@ def resolve_agent_key(agent_id_or_key: str) -> str:
         return "helsinki"
     if raw in ("systems-engineer", "palermo", "rd", "engineer", "dev"):
         return "palermo"
+    if raw in ("scriptwriter-3d", "scriptwriter_3d", "script-3d", "script3d"):
+        return "scriptwriter_3d"
     raise ValueError(f"Unknown studio agent: '{agent_id_or_key}'")
 
 
@@ -136,6 +138,15 @@ AGENT_META: dict[str, dict[str, str]] = {
             '- `{"type": "queue_proposal", "params": {"title": "<short title>", "goal": "<exact spec>"}}` — add a custom upgrade proposal to the R&D inbox for owner approval before sandbox building.\n'
             '- `{"type": "search_ecosystem", "params": {"need": "<capability>"}}` — on-demand check of local skills, skills.sh, and GitHub repos for a proven tool.\n'
             '- `{"type": "install_skill", "params": {"package": "<owner/repo@skill>"}}` — install a vetted skill globally ONLY if explicitly requested.'
+        ),
+    },
+    "scriptwriter_3d": {
+        "name": "SCRIPT-3D",
+        "role": "scriptwriter_3d",
+        "station": "script_3d_desk",
+        "channel_id": "ch3",
+        "actions_help": (
+            '- Write fresh "In this town..." / "In this world..." multi-part scripts with Option A/B comment votes and shot-by-shot Blender cues for CLAUDE-3D.'
         ),
     },
 }
