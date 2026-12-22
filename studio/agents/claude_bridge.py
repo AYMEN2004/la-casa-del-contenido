@@ -45,21 +45,24 @@ SPECIALIST_ROSTER: dict[str, dict[str, str]] = {
         "default_model": "claude-opus-5-6",
         "station": "claude_3d_desk",
         "role_code": "claude_3d",
-        "role": "Channel 3+ Blender 3D animations, 95 blender-skills, BlenderMCP, Premiere Pro MCP & Colab GPU Cycles",
+        "role": "STRICTLY Blender 3D animations ONLY for Channel 3 & future 3D channels (95 blender-skills, BlenderMCP, Colab GPU Cycles & Reallusion character handoff). NEVER Premiere Pro, security, or general coding.",
+        "allowed_mcps": "mcp__blender__*,mcp__colab-mcp__*",
     },
     "claude-coder": {
         "title": "CLAUDE-CODE (Opus 5.6)",
         "default_model": "claude-opus-5-6",
         "station": "rd_sub_1",
         "role_code": "sub_claude",
-        "role": "Palermo's heavy-duty escalation partner for complex Python, TypeScript, Remotion, Three.js & Blender code",
+        "role": "Palermo's heavy-duty escalation partner for complex Python, TypeScript, Remotion, Three.js & Premiere Pro automation",
+        "allowed_mcps": "mcp__premiere-pro__*,mcp__google-flow-studio__*",
     },
     "claude-security": {
         "title": "CLAUDE-SEC (Sonnet 4.6)",
         "default_model": "claude-sonnet-4-6",
         "station": "rd_sub_2",
         "role_code": "sub_claude",
-        "role": "Secret-leak audits, private_chats isolation, OAuth/France Relay safety & prompt-injection checks",
+        "role": "Secret-leak audits, private_chats isolation, OAuth/France Relay safety & prompt-injection checks (read-only)",
+        "allowed_mcps": "",
     },
     "claude-general": {
         "title": "Claude Opus 5.6 General",
@@ -67,6 +70,7 @@ SPECIALIST_ROSTER: dict[str, dict[str, str]] = {
         "station": "claude_3d_desk",
         "role_code": "claude_3d",
         "role": "General heavy reasoning & secondary specialist under Antigravity",
+        "allowed_mcps": "",
     },
 }
 
@@ -239,17 +243,25 @@ def ask_claude(
     if spec_key != "claude-general" and (REPO_ROOT / ".claude" / "agents" / f"{spec_key}.md").exists():
         cmd += ["--agent", spec_key]
 
+    # Code-enforced per-specialist role & MCP isolation:
+    # - claude-security is ALWAYS strictly read-only (no edits, no Bash, no MCPs).
+    # - claude-3d-director ONLY gets Blender + Colab MCPs (NEVER Premiere Pro!).
+    # - claude-coder gets code + Premiere Pro / Flow MCPs when allow_mcp=True.
+    if spec_key == "claude-security":
+        allow_edits = False
+        allow_mcp = False
+
+    spec_mcps = (spec.get("allowed_mcps") or "").strip()
     if allow_edits:
         cmd += ["--permission-mode", "acceptEdits"]
-        if allow_mcp:
-            cmd += [
-                "--allowedTools",
-                "Read,Edit,Write,Glob,Grep,Bash,mcp__blender__*,mcp__colab-mcp__*,mcp__google-flow-studio__*,mcp__premiere-pro__*",
-            ]
+        tools_list = "Read,Edit,Write,Glob,Grep,Bash"
+        if allow_mcp and spec_mcps:
+            tools_list += f",{spec_mcps}"
+        cmd += ["--allowedTools", tools_list]
     else:
         allowed = "Read,Glob,Grep"
-        if allow_mcp:
-            allowed += ",Bash,mcp__blender__*,mcp__colab-mcp__*,mcp__google-flow-studio__*,mcp__premiere-pro__*"
+        if allow_mcp and spec_mcps:
+            allowed += f",Bash,{spec_mcps}"
         cmd += ["--allowedTools", allowed]
 
     if prev_session_id:

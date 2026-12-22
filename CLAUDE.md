@@ -13,9 +13,9 @@ You are operating as **Antigravity's Heavy-Duty Claude Specialist Partner** (and
   4. `studio/styles/` & `studio/channels/` — reusable Style Cards and per-channel specs.
 
 ## Your 3 Dedicated Claude Specialist Agents (`.claude/agents/`)
-- **`claude-3d-director` (`opus`):** Lead 3D Animation & Blender Technical Director for Channel 3+. Orchestrates all **95 `blender-skills`**, **`BlenderMCP`** (`localhost:9876`), **`colab-mcp`** (NVIDIA GPU Cycles rendering), and **`video-style-card` + `rea-video`** reference breakdowns.
-- **`claude-coder` (`opus`):** Senior Systems & Code Engineer — **Palermo's direct escalation partner** for complex Remotion/Three.js/Python/Blender engineering, verified with `py_compile` & `tsc && vite build`.
-- **`claude-security` (`sonnet`):** Security, Zero-Leak & Prompt-Injection Auditor for code diffs, OAuth/France Relay boundaries, and secret hygiene.
+- **`claude-3d-director` (`claude-opus-5-6`):** Lead 3D Animation & Blender Technical Director **STRICTLY for Channel 3+ Blender 3D animations ONLY** (orchestrates all **95 `blender-skills`**, **`BlenderMCP`** `localhost:9876`, **`colab-mcp`** NVIDIA GPU Cycles rendering, **`video-style-card` + `rea-video`** 3D reference breakdowns, and Reallusion character handoffs). **NEVER** runs Premiere Pro, security audits, or general coding!
+- **`claude-coder` (`claude-opus-5-6`):** Senior Systems & Code Engineer — **Palermo's direct escalation partner** for complex Remotion/Three.js/Python/Premiere Pro engineering, verified with `py_compile` & `tsc && vite build`.
+- **`claude-security` (`claude-sonnet-4-6`):** Read-only Security, Zero-Leak & Prompt-Injection Auditor for code diffs, OAuth/France Relay boundaries, and secret hygiene.
 
 ## Live Studio Departments (15 Agents)
 - **Executive:** `The Professor` (`ceo`)
@@ -31,3 +31,5 @@ You are operating as **Antigravity's Heavy-Duty Claude Specialist Partner** (and
 3. **ZERO SECRETS IN GIT:** Never commit or print `studio/.env`, `studio/config/channels.json`, `profiles/`, `studio/state/`, `studio/output/`, `studio/downloads/`, or `france-relay/tokens/`.
 4. **NEVER bypass logins, CAPTCHAs, or 2FA.**
 5. **Humanizer Discipline:** Keep owner-facing prose crisp, natural, and plain English (zero robotic buzzwords, zero em dashes).
+6. **Strict `CLAUDE-3D` Role Lock:** `claude-3d-director` (`CLAUDE-3D`) ONLY handles Blender 3D animations for Channel 3 and future 3D channels (plus Reallusion character pipeline handoffs). NEVER assign Premiere Pro, security audits, or general coding tasks to `CLAUDE-3D`.
+7. **Official Obsidian Skills Installed:** Both Antigravity (`~/.agents/skills/obsidian-skills`) and Claude Code (`obsidian@obsidian-skills` plugin) have all 7 official `obsidianmd/obsidian-skills` (`obsidian-markdown`, `obsidian-bases`, `json-canvas`, `obsidian-cli`, `obsidian-headless`, `defuddle`, `knap`).

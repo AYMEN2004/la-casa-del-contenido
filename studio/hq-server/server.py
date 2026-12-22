@@ -181,7 +181,7 @@ def get_crew_roster() -> dict[str, dict[str, Any]]:
             "home_station": "claude_3d_desk",
             "accent": "#f97316",
             "avatar_type": "claude_3d",
-            "bio": "Claude Opus 5.6 Lead 3D Animation & Blender Technical Director. Drives 95 blender-skills, BlenderMCP, Premiere Pro MCP, and Google Colab NVIDIA GPU Cycles rendering.",
+            "bio": "Claude Opus 5.6 Lead 3D Animation Director — STRICTLY Blender 3D animations only (Channel 3 & future 3D channels) using 95 blender-skills, BlenderMCP, Colab NVIDIA GPU Cycles, and Reallusion character handoffs.",
         },
         **{
             w["agent_id"]: {
