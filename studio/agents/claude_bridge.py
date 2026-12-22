@@ -265,6 +265,8 @@ def ask_claude(
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             env=run_env,
             timeout=timeout_sec,
         )
@@ -283,6 +285,8 @@ def ask_claude(
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             env=run_env,
             timeout=timeout_sec,
         )
