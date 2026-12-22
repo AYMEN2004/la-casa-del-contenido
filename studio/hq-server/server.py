@@ -170,7 +170,18 @@ def get_crew_roster() -> dict[str, dict[str, Any]]:
             "home_station": "rd_lab",
             "accent": "#84cc16",
             "avatar_type": "palermo",
-            "bio": "Chief Systems Engineer, Harness² R&D & On-Demand Ecosystem Researcher. Audits real studio logs & owner taste, checks skills.sh + GitHub only when needed, and prototypes approved builds in isolated Git worktrees.",
+            "bio": "Chief Systems Engineer, Harness² R&D & On-Demand Ecosystem Researcher (with Claude escalation partners CLAUDE-CODE & CLAUDE-SEC). Audits studio telemetry and prototypes approved builds in isolated Git worktrees.",
+        },
+        "claude-3d-director": {
+            "name": "CLAUDE-3D",
+            "subtitle": "Head of 3D Dept • Opus 5.6",
+            "department": "3d_animation",
+            "is_subagent": False,
+            "office": "dept_3d",
+            "home_station": "claude_3d_desk",
+            "accent": "#f97316",
+            "avatar_type": "claude_3d",
+            "bio": "Claude Opus 5.6 Lead 3D Animation & Blender Technical Director. Drives 95 blender-skills, BlenderMCP, Premiere Pro MCP, and Google Colab NVIDIA GPU Cycles rendering.",
         },
         **{
             w["agent_id"]: {
@@ -178,7 +189,7 @@ def get_crew_roster() -> dict[str, dict[str, Any]]:
                 "subtitle": w["subtitle"],
                 "department": w["parent_dept"],
                 "is_subagent": True,
-                "office": "hq_advisor" if w["parent_dept"] == "strategy" else f"dept_{w['parent_dept']}",
+                "office": "hq_advisor" if w["parent_dept"] == "strategy" else ("hq_rd" if w["parent_dept"] == "rd" else f"dept_{w['parent_dept']}"),
                 "home_station": w["station"],
                 "accent": w["accent"],
                 "avatar_type": w["avatar_type"],
@@ -866,10 +877,17 @@ async def api_scheduler_emergency_stop() -> JSONResponse:
     return JSONResponse({"ok": True, "killed_pid": killed_pid or sched_killed, "scheduler": get_scheduler_snapshot()})
 
 
+CLAUDE_AGENT_IDS = {"claude-3d-director", "claude-coder", "claude-security"}
+
+
 @app.get("/api/agents/{agent_id}/chat")
 async def api_agent_chat_get(agent_id: str) -> JSONResponse:
     """Strictly isolated private chat history for ONE agent only."""
     try:
+        if agent_id in CLAUDE_AGENT_IDS:
+            from claude_bridge import get_claude_ui_chat
+
+            return JSONResponse(get_claude_ui_chat(agent_id))
         return JSONResponse(get_private_chat(agent_id))
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
@@ -882,6 +900,12 @@ async def api_agent_chat_send(agent_id: str, req: DirectChatRequest) -> JSONResp
     if not msg:
         return JSONResponse({"ok": False, "error": "Enter a message first."}, status_code=400)
     try:
+        if agent_id in CLAUDE_AGENT_IDS:
+            from claude_bridge import send_claude_ui_chat
+
+            res = await asyncio.to_thread(send_claude_ui_chat, agent_id, msg)
+            await ws_manager.broadcast(build_full_snapshot())
+            return JSONResponse(res)
         res = await asyncio.to_thread(send_private_chat, agent_id, msg)
         return JSONResponse(res)
     except ValueError as exc:
@@ -893,6 +917,10 @@ async def api_agent_chat_send(agent_id: str, req: DirectChatRequest) -> JSONResp
 @app.post("/api/agents/{agent_id}/chat/clear")
 async def api_agent_chat_clear(agent_id: str, req: DirectChatClearRequest | None = None) -> JSONResponse:
     try:
+        if agent_id in CLAUDE_AGENT_IDS:
+            from claude_bridge import clear_claude_ui_chat
+
+            return JSONResponse(clear_claude_ui_chat(agent_id, reset_session_too=bool(req and req.clear_directives)))
         clear_dir = bool(req.clear_directives) if req else False
         return JSONResponse(clear_private_chat(agent_id, clear_directives=clear_dir))
     except ValueError as exc:

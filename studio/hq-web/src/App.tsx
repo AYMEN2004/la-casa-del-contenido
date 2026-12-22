@@ -1447,6 +1447,7 @@ export const App: React.FC = () => {
               ["publish", "PUBLISH"],
               ["flow", "AI LAB"],
               ["rd", "R&D"],
+              ["dept3d", "3D LAB"],
               ["lounge", "LOUNGE"],
             ] as [CameraPreset, string][]
           ).map(([id, label]) => (
@@ -1528,17 +1529,19 @@ export const App: React.FC = () => {
           <div className="left-chat-body">
             <div className="chat-shell">
               <div className="crew-chips">
-                {leadAgents.map((ag) => (
-                  <button
-                    key={ag.agent_id}
-                    type="button"
-                    className={`crew-chip ${chatAgentId === ag.agent_id ? "selected" : ""}`}
-                    onClick={() => selectAndFocus(ag.agent_id)}
-                  >
-                    <span style={{ color: ag.accent }}>{ag.name}</span>
-                    <span className={`status-dot ${ag.status}`} />
-                  </button>
-                ))}
+                {agents
+                  .filter((ag) => !ag.is_subagent || ag.agent_id.startsWith("claude-"))
+                  .map((ag) => (
+                    <button
+                      key={ag.agent_id}
+                      type="button"
+                      className={`crew-chip ${chatAgentId === ag.agent_id ? "selected" : ""}`}
+                      onClick={() => selectAndFocus(ag.agent_id)}
+                    >
+                      <span style={{ color: ag.accent }}>{ag.name}</span>
+                      <span className={`status-dot ${ag.status}`} />
+                    </button>
+                  ))}
               </div>
 
               <div className="chat-privacy-banner">

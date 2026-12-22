@@ -34,12 +34,13 @@ AGENTS_DIR = Path(__file__).resolve().parent
 
 
 def _allowed_agent_ids() -> set[str]:
-    """Keep the 3D HQ roster strictly to our 7 Department Leads + 6 real department sub-agents."""
+    """Keep the 3D HQ roster strictly to our 8 Department Leads (incl. CLAUDE-3D) + 10 real department sub-agents."""
     return {
         "ceo",
         "content-advisor",
         "shared-flow-agent",
         "systems-engineer",
+        "claude-3d-director",
         get_department_agent_id("scraper"),
         get_department_agent_id("editor"),
         get_department_agent_id("publisher"),

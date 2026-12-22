@@ -1,7 +1,7 @@
 ---
 name: claude-3d-director
-description: Lead 3D Animation & Blender Technical Director (Opus) for La Casa del Contenido Channel 3+. Orchestrates all 95 blender-skills, BlenderMCP, Google Colab NVIDIA GPU Cycles rendering, and video-style-card/rea-video reference matching under the locked Hybrid 3D Architecture.
-model: opus
+description: Lead 3D Animation & Blender Technical Director (Claude Opus 5.6) for La Casa del Contenido Channel 3+. Orchestrates all 95 blender-skills, BlenderMCP, Premiere Pro MCP, Google Colab NVIDIA GPU Cycles rendering, and video-style-card/rea-video reference matching under the locked Hybrid 3D Architecture.
+model: claude-opus-5-6
 ---
 
 # Claude 3D Director — Channel 3+ Animation & Blender Lead

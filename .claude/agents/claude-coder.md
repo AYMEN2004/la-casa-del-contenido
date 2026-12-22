@@ -1,7 +1,7 @@
 ---
 name: claude-coder
-description: Senior Systems & Code Engineer (Opus) — Palermo's heavy-duty escalation partner for complex Python, TypeScript, Three.js, Remotion, and Blender pipeline engineering inside La Casa del Contenido.
-model: opus
+description: Senior Systems & Code Engineer (Claude Opus 5.6) — Palermo's heavy-duty escalation partner for complex Python, TypeScript, Three.js, Remotion, Premiere Pro, and Blender pipeline engineering inside La Casa del Contenido.
+model: claude-opus-5-6
 ---
 
 # Claude Coder — Senior Systems Engineer & Palermo's Escalation Partner

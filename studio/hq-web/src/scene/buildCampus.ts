@@ -43,8 +43,13 @@ export const STATION_COORDS: Record<string, StationCoord> = {
   pub_sub_1: { x: -8.35, z: 11.7, facingY: Math.PI, seated: true, activity: "work" },
   pub_sub_2: { x: -4.45, z: 11.7, facingY: Math.PI, seated: true, activity: "work" },
 
-  // R&D Engineering Lab (Palermo)
-  rd_lab: { x: 6.2, z: 10.8, facingY: Math.PI, seated: true, activity: "work" },
+  // R&D Engineering Lab (Palermo + CLAUDE-CODE + CLAUDE-SEC)
+  rd_lab: { x: 6.2, z: 9.75, facingY: Math.PI, seated: true, activity: "work" },
+  rd_sub_1: { x: 4.25, z: 11.7, facingY: Math.PI, seated: true, activity: "work" },
+  rd_sub_2: { x: 8.15, z: 11.7, facingY: Math.PI, seated: true, activity: "work" },
+
+  // 3D Animation Dept (CLAUDE-3D — Opus 5.6 + Blender 5.3 + Colab GPU)
+  claude_3d_desk: { x: 12.2, z: 10.8, facingY: Math.PI, seated: true, activity: "work" },
 
   // Executive Meeting Room (7 well-spaced chairs around the walnut conference table — NEVER used for random idle!)
   meeting_1: { x: 0.65, z: -8.8, facingY: Math.PI / 2, seated: true, activity: "meeting" },
@@ -951,29 +956,33 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
   rdNeon.position.set(6.2, 2.38, 7.2);
   const rdSign = new THREE.Mesh(
     new THREE.PlaneGeometry(3.4, 0.62),
-    new THREE.MeshBasicMaterial({ map: makeSignTex("R&D LAB: PALERMO", "HARNESS² • GIT SANDBOX", "#84cc16") })
+    new THREE.MeshBasicMaterial({ map: makeSignTex("R&D LAB • PALERMO", "CLAUDE-CODE • SEC", "#84cc16") })
   );
   rdSign.position.set(6.2, 2.78, 7.28);
 
-  // Palermo's dual-monitor engineering workstation + glowing Blueprint Cube + sandbox server rack!
-  const rdPed = solid(1.05, 0.55, 1.05, "#14261c");
-  rdPed.position.set(3.75, 0.44, 9.6);
+  // Palermo Lead Desk + 2 Claude Escalation Workstations (CLAUDE-CODE & CLAUDE-SEC) + corner hardware!
+  const rdPed = solid(0.82, 0.52, 0.82, "#14261c");
+  rdPed.position.set(3.2, 0.42, 8.2);
   const rdCore = new THREE.Mesh(
-    new THREE.BoxGeometry(0.46, 0.46, 0.46),
+    new THREE.BoxGeometry(0.42, 0.42, 0.42),
     new THREE.MeshStandardMaterial({ color: "#84cc16", emissive: "#84cc16", emissiveIntensity: 0.85, wireframe: true })
   );
-  rdCore.position.set(3.75, 1.25, 9.6);
-  const rdRack = solid(0.75, 1.7, 0.68, "#111827");
-  rdRack.position.set(8.65, 1.02, 9.6);
-  const rdLed1 = solid(0.48, 0.09, 0.06, "#84cc16", "#84cc16", 0.9);
-  rdLed1.position.set(8.65, 1.35, 9.95);
-  const rdLed2 = solid(0.48, 0.09, 0.06, "#22d3ee", "#22d3ee", 0.9);
-  rdLed2.position.set(8.65, 0.95, 9.95);
+  rdCore.position.set(3.2, 1.18, 8.2);
+  const rdRack = solid(0.68, 1.65, 0.62, "#111827");
+  rdRack.position.set(9.2, 1.0, 8.2);
+  const rdLed1 = solid(0.44, 0.09, 0.06, "#84cc16", "#84cc16", 0.9);
+  rdLed1.position.set(9.2, 1.32, 8.53);
+  const rdLed2 = solid(0.44, 0.09, 0.06, "#f97316", "#f97316", 0.9);
+  rdLed2.position.set(9.2, 0.92, 8.53);
   scene.add(
     rdNeon,
     rdSign,
-    makeDesk(6.2, 9.45, 0, "#122119", makeScreenTex("omni"), true),
-    makeOfficeChair(6.2, 10.8, Math.PI, "#4d7c0f"),
+    makeDesk(6.2, 8.55, 0, "#122119", makeScreenTex("omni"), true),
+    makeOfficeChair(6.2, 9.75, Math.PI, "#4d7c0f"),
+    makeDesk(4.25, 10.65, 0, "#241914", makeScreenTex("omni"), false),
+    makeOfficeChair(4.25, 11.7, Math.PI, "#c2410c"),
+    makeDesk(8.15, 10.65, 0, "#241914", makeScreenTex("radar"), false),
+    makeOfficeChair(8.15, 11.7, Math.PI, "#9a3412"),
     rdPed,
     rdCore,
     rdRack,
@@ -982,27 +991,30 @@ export function buildVirtualCampus(scene: THREE.Scene, boards: LiveBoards): Camp
   );
   serverLights.push(rdLed1, rdLed2);
 
-  // --- 4D. FURNISHED OFFICE 03 / FUTURE ANALYTICS & CHANNEL 03 (x: 10.1 .. 17.5, z: 7.2 .. 12.5) ---
+  // --- 4D. 3D ANIMATION DEPT — CLAUDE-3D (OPUS 5.6 + BLENDER + COLAB GPU) (x: 10.1 .. 17.5, z: 7.2 .. 12.5) ---
   const off3Floor = new THREE.Mesh(
     new THREE.BoxGeometry(7.4, 0.04, 5.2),
     new THREE.MeshStandardMaterial({
-      map: makeTileFloorTex("#1e293b", "#162033", "#0f172a", 6, 4),
-      roughness: 0.85,
+      map: makeTileFloorTex("#261812", "#1e130e", "#140c09", 6, 4),
+      roughness: 0.82,
     })
   );
   off3Floor.position.set(13.8, 0.185, 9.8);
   off3Floor.receiveShadow = true;
   scene.add(off3Floor);
-  addPartitionWithDoor(scene, 10.1, 17.5, 7.2, 13.8, 1.8, 2.0, true, "#f59e0b");
+  addPartitionWithDoor(scene, 10.1, 17.5, 7.2, 13.8, 1.8, 2.2, true, "#f97316");
+  const dept3dNeon = solid(7.2, 0.11, 0.2, "#f97316", "#f97316", 0.85);
+  dept3dNeon.position.set(13.8, 2.38, 7.2);
   const off3Sign = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.2, 0.58),
-    new THREE.MeshBasicMaterial({ map: makeSignTex("3D ANIMATION DEPT", "READY • BLENDER CH 03", "#f59e0b") })
+    new THREE.PlaneGeometry(3.4, 0.62),
+    new THREE.MeshBasicMaterial({ map: makeSignTex("3D DEPT • CLAUDE-3D", "OPUS 5.6 • BLENDER", "#f97316") })
   );
-  off3Sign.position.set(13.8, 2.42, 7.28);
+  off3Sign.position.set(13.8, 2.78, 7.28);
   scene.add(
+    dept3dNeon,
     off3Sign,
-    makeDesk(12.2, 9.5, 0, "#1e293b", standbyTex, false),
-    makeOfficeChair(12.2, 10.8, Math.PI, "#334155"),
+    makeDesk(12.2, 9.5, 0, "#2b1912", makeScreenTex("omni"), true),
+    makeOfficeChair(12.2, 10.8, Math.PI, "#c2410c"),
     makeDesk(15.4, 9.5, 0, "#1e293b", standbyTex, false),
     makeOfficeChair(15.4, 10.8, Math.PI, "#334155")
   );

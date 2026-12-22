@@ -15,6 +15,8 @@ export type AvatarType =
   | "denver"
   | "helsinki"
   | "palermo"
+  | "claude_3d"
+  | "sub_claude"
   | "sub_strat"
   | "sub_scout"
   | "sub_edit"
@@ -394,4 +396,5 @@ export type CameraPreset =
   | "edit"
   | "publish"
   | "rd"
+  | "dept3d"
   | "lounge";

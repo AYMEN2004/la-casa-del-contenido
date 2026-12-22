@@ -128,6 +128,24 @@ export function buildVoxelCharacter(avatarType: AvatarType | string, accentHex: 
       beard: "#2b1d15",
       goggles: "#84cc16", // Glowing lime engineering HUD visor
     },
+    claude_3d: {
+      skin: "#eabfa0",
+      hair: "#1f1714",
+      jacket: "#c2410c", // Claude Opus 5.6 signature warm coral-terracotta 3D director jacket
+      shirt: "#ffedd5",
+      pants: "#18181b",
+      shoes: "#090d16",
+      goggles: "#fb923c", // Glowing Claude coral 3D viewport visor
+    },
+    sub_claude: {
+      skin: "#e6be9e",
+      hair: "#271b14",
+      jacket: "#9a3412", // Claude specialist squad dark terracotta blazer
+      shirt: "#fed7aa",
+      pants: "#0f172a",
+      shoes: "#090d16",
+      glasses: true,
+    },
     sub_strat: {
       skin: "#eac2a2",
       hair: "#271b14",

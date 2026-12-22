@@ -783,6 +783,26 @@ DEPARTMENT_SUBAGENTS: dict[str, list[dict[str, str]]] = {
             "avatar_type": "sub_pub",
         },
     ],
+    "rd": [
+        {
+            "agent_id": "claude-coder",
+            "name": "CLAUDE-CODE",
+            "subtitle": "Claude Opus 5.6 Code Engineer",
+            "parent_dept": "rd",
+            "station": "rd_sub_1",
+            "accent": "#fb923c",
+            "avatar_type": "sub_claude",
+        },
+        {
+            "agent_id": "claude-security",
+            "name": "CLAUDE-SEC",
+            "subtitle": "Claude Sonnet 4.6 Security Auditor",
+            "parent_dept": "rd",
+            "station": "rd_sub_2",
+            "accent": "#ea580c",
+            "avatar_type": "sub_claude",
+        },
+    ],
 }
 
 

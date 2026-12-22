@@ -41,24 +41,32 @@ from bus import StudioBus, load_studio_config  # noqa: E402
 
 SPECIALIST_ROSTER: dict[str, dict[str, str]] = {
     "claude-3d-director": {
-        "title": "Claude 3D Animation Director",
-        "default_model": "opus",
-        "role": "Channel 3+ Blender 3D animations, 95 blender-skills, BlenderMCP, Colab GPU Cycles & Style Cards",
+        "title": "CLAUDE-3D (Opus 5.6)",
+        "default_model": "claude-opus-5-6",
+        "station": "claude_3d_desk",
+        "role_code": "claude_3d",
+        "role": "Channel 3+ Blender 3D animations, 95 blender-skills, BlenderMCP, Premiere Pro MCP & Colab GPU Cycles",
     },
     "claude-coder": {
-        "title": "Claude Senior Code Engineer",
-        "default_model": "opus",
+        "title": "CLAUDE-CODE (Opus 5.6)",
+        "default_model": "claude-opus-5-6",
+        "station": "rd_sub_1",
+        "role_code": "sub_claude",
         "role": "Palermo's heavy-duty escalation partner for complex Python, TypeScript, Remotion, Three.js & Blender code",
     },
     "claude-security": {
-        "title": "Claude Security & Zero-Leak Auditor",
-        "default_model": "sonnet",
+        "title": "CLAUDE-SEC (Sonnet 4.6)",
+        "default_model": "claude-sonnet-4-6",
+        "station": "rd_sub_2",
+        "role_code": "sub_claude",
         "role": "Secret-leak audits, private_chats isolation, OAuth/France Relay safety & prompt-injection checks",
     },
     "claude-general": {
-        "title": "Claude General Specialist",
-        "default_model": "opus",
-        "role": "General heavy reasoning & secondary strategist under Antigravity",
+        "title": "Claude Opus 5.6 General",
+        "default_model": "claude-opus-5-6",
+        "station": "claude_3d_desk",
+        "role_code": "claude_3d",
+        "role": "General heavy reasoning & secondary specialist under Antigravity",
     },
 }
 
@@ -233,10 +241,15 @@ def ask_claude(
 
     if allow_edits:
         cmd += ["--permission-mode", "acceptEdits"]
+        if allow_mcp:
+            cmd += [
+                "--allowedTools",
+                "Read,Edit,Write,Glob,Grep,Bash,mcp__blender__*,mcp__colab-mcp__*,mcp__google-flow-studio__*,mcp__premiere-pro__*",
+            ]
     else:
         allowed = "Read,Glob,Grep"
         if allow_mcp:
-            allowed += ",mcp__blender__*,mcp__colab-mcp__*,mcp__google-flow-studio__*"
+            allowed += ",Bash,mcp__blender__*,mcp__colab-mcp__*,mcp__google-flow-studio__*,mcp__premiere-pro__*"
         cmd += ["--allowedTools", allowed]
 
     if prev_session_id:
@@ -248,13 +261,23 @@ def ask_claude(
 
     bus = StudioBus()
     from_dept = "rd" if caller.lower() == "palermo" else "executive"
+    to_dept = "3d_animation" if spec_key == "claude-3d-director" else "rd"
+    bus.emit(
+        spec_key if spec_key != "claude-general" else "claude-3d-director",
+        "hq",
+        spec.get("role_code", "claude_3d"),
+        spec.get("station", "claude_3d_desk"),
+        "working",
+        f"[{chosen_model}] {clean_prompt[:96]}",
+        progress=0.35,
+    )
     bus.send_dept_message(
         from_dept=from_dept,
         from_agent=caller,
-        to_dept="rd",
-        to_agent=spec_key,
+        to_dept=to_dept,
+        to_agent=spec["title"].split(" ")[0],
         kind="claude_dispatch",
-        summary=f"{caller} -> {spec_key} ({chosen_model}): {clean_prompt[:90]}",
+        summary=f"{caller} -> {spec['title']} ({chosen_model}): {clean_prompt[:90]}",
         payload={"agent": spec_key, "model": chosen_model, "allow_edits": allow_edits},
     )
 
@@ -310,14 +333,23 @@ def ask_claude(
         }
         _save_sessions(sessions)
 
+    bus.emit(
+        spec_key if spec_key != "claude-general" else "claude-3d-director",
+        "hq",
+        spec.get("role_code", "claude_3d"),
+        spec.get("station", "claude_3d_desk"),
+        "done" if ok else "error",
+        f"[{actual_model}] Ready ({len(reply_text)} chars)" if ok else f"Error: {(proc.stderr or parsed.get('result') or '')[:90]}",
+        progress=1.0,
+    )
     if ok:
         bus.send_dept_message(
-            from_dept="rd",
-            from_agent=spec_key,
+            from_dept=to_dept,
+            from_agent=spec["title"].split(" ")[0],
             to_dept=from_dept,
             to_agent=caller,
             kind="claude_reply",
-            summary=f"{spec_key} ({actual_model}) replied ({len(reply_text)} chars)",
+            summary=f"{spec['title']} ({actual_model}) completed task",
             payload={"agent": spec_key, "model": actual_model, "session_id": new_sid},
         )
 
@@ -342,6 +374,79 @@ def reset_claude_session(agent: str | None = None) -> dict[str, Any]:
         sessions = {}
     _save_sessions(sessions)
     return {"ok": True, "cleared": agent or "all"}
+
+
+CLAUDE_CHATS_DIR = STATE_DIR / "claude_chats"
+
+
+def _claude_chat_path(agent_id: str) -> Path:
+    safe = "".join(c for c in agent_id if c.isalnum() or c in ("-", "_"))
+    return CLAUDE_CHATS_DIR / f"{safe}.json"
+
+
+def get_claude_ui_chat(agent_id: str) -> dict[str, Any]:
+    if agent_id not in SPECIALIST_ROSTER:
+        raise ValueError(f"Unknown Claude specialist: {agent_id}")
+    spec = SPECIALIST_ROSTER[agent_id]
+    fp = _claude_chat_path(agent_id)
+    msgs: list[dict[str, Any]] = []
+    if fp.exists():
+        try:
+            data = json.loads(fp.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                msgs = data[-40:]
+        except Exception:
+            pass
+    sess = _load_sessions().get(agent_id) or {}
+    return {
+        "ok": True,
+        "agent_key": agent_id,
+        "agent_name": spec["title"],
+        "messages": msgs,
+        "directives_count": 0,
+        "session_active": bool(sess.get("session_id")),
+        "session_turns": int(sess.get("turns") or 0),
+    }
+
+
+def send_claude_ui_chat(agent_id: str, owner_message: str) -> dict[str, Any]:
+    if agent_id not in SPECIALIST_ROSTER:
+        raise ValueError(f"Unknown Claude specialist: {agent_id}")
+    CLAUDE_CHATS_DIR.mkdir(parents=True, exist_ok=True)
+    fp = _claude_chat_path(agent_id)
+    msgs = get_claude_ui_chat(agent_id)["messages"]
+    ts = _utc_now()
+    msgs.append({"id": f"u-{int(datetime.now().timestamp()*1000)}", "sender": "owner", "text": owner_message, "ts": ts})
+    res = ask_claude(
+        owner_message,
+        agent=agent_id,
+        caller="Owner (3D HQ)",
+        allow_edits=(agent_id in ("claude-3d-director", "claude-coder")),
+        allow_mcp=(agent_id in ("claude-3d-director", "claude-coder")),
+    )
+    reply = res.get("reply") or f"Error: {res.get('error') or 'Claude did not return a reply.'}"
+    msgs.append(
+        {
+            "id": f"a-{int(datetime.now().timestamp()*1000)+1}",
+            "sender": "agent",
+            "text": f"[{res.get('actual_model') or SPECIALIST_ROSTER[agent_id]['default_model']}] {reply}",
+            "ts": _utc_now(),
+        }
+    )
+    tmp = fp.with_name(f"{fp.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(msgs[-40:], indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, fp)
+    state = get_claude_ui_chat(agent_id)
+    return {**state, "ok": bool(res.get("ok")), "reply": reply}
+
+
+def clear_claude_ui_chat(agent_id: str, reset_session_too: bool = False) -> dict[str, Any]:
+    if agent_id not in SPECIALIST_ROSTER:
+        raise ValueError(f"Unknown Claude specialist: {agent_id}")
+    _claude_chat_path(agent_id).unlink(missing_ok=True)
+    if reset_session_too:
+        reset_claude_session(agent_id)
+    return get_claude_ui_chat(agent_id)
 
 
 if __name__ == "__main__":

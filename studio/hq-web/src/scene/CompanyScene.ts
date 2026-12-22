@@ -26,6 +26,7 @@ type ZoneId =
   | "edit"
   | "publish"
   | "rd"
+  | "dept3d"
   | "gaming"
   | "cafe"
   | "restroom";
@@ -64,7 +65,8 @@ const CAMERA_PRESETS: Record<
   scout: { pos: [-4, 14, 11], target: [-13.05, 1.0, 1.8], zoom: 2.15 },
   edit: { pos: [4, 14, 11], target: [-5.4, 1.0, 1.8], zoom: 2.15 },
   publish: { pos: [3, 14, 19], target: [-6.4, 1.0, 9.8], zoom: 2.15 },
-  rd: { pos: [15, 15, 19], target: [6.2, 1.1, 9.8], zoom: 2.0 },
+  rd: { pos: [15, 15, 19], target: [6.2, 1.1, 9.8], zoom: 2.05 },
+  dept3d: { pos: [23, 15, 19], target: [13.8, 1.1, 9.8], zoom: 2.05 },
   lounge: { pos: [18, 16, 14], target: [8.8, 1.0, 1.8], zoom: 1.7 },
 };
 
@@ -83,7 +85,8 @@ function zoneOf(spot: string): ZoneId {
   if (spot === "advisor_desk" || spot.startsWith("strategy_sub_")) return "advisor";
   if (spot.startsWith("meeting_")) return "meeting";
   if (spot === "flow_studio") return "flow";
-  if (spot === "rd_lab") return "rd";
+  if (spot === "rd_lab" || spot.startsWith("rd_sub_")) return "rd";
+  if (spot === "claude_3d_desk") return "dept3d";
   if (spot === "scout_terminal" || spot.startsWith("scout_sub_")) return "scout";
   if (spot === "edit_bay" || spot.startsWith("edit_sub_")) return "edit";
   if (spot === "upload_tower" || spot.startsWith("pub_sub_")) return "publish";
@@ -170,13 +173,24 @@ function exitSpotToMainHall(spot: string): [number, number][] {
         [3.6, -5.0],
         [3.6, -3.5],
       ];
-    // R&D Engineering Lab (Palermo): walk around right side of desk -> north doorway (6.2, 7.2) -> south hall z = 6.2 -> vertical hall x = -0.5
+    // R&D Engineering Lab (Palermo + CLAUDE-CODE + CLAUDE-SEC)
     case "rd_lab":
+    case "rd_sub_1":
+    case "rd_sub_2":
       return [
-        [7.8, 10.8],
-        [7.8, 8.2],
+        [7.8, 9.75],
+        [7.8, 8.0],
         [6.2, 7.2],
         [6.2, 6.2],
+        [-0.5, 6.2],
+        [-0.5, -3.5],
+      ];
+    // 3D Animation Dept (CLAUDE-3D): walk north through doorway (13.8, 7.2) -> south hall z = 6.2 -> vertical hall x = -0.5
+    case "claude_3d_desk":
+      return [
+        [13.8, 10.8],
+        [13.8, 7.2],
+        [13.8, 6.2],
         [-0.5, 6.2],
         [-0.5, -3.5],
       ];
@@ -654,6 +668,7 @@ export class CompanyScene {
       editing: "edit_bay",
       publishing: "upload_tower",
       rd: "rd_lab",
+      "3d_animation": "claude_3d_desk",
     };
     const deptColor: Record<string, string> = {
       executive: "#e11d48",
@@ -663,6 +678,7 @@ export class CompanyScene {
       editing: "#a855f7",
       publishing: "#10b981",
       rd: "#84cc16",
+      "3d_animation": "#f97316",
     };
     const sKey = deptStation[fromDept.toLowerCase()];
     const eKey = deptStation[toDept.toLowerCase()];
@@ -697,6 +713,12 @@ export class CompanyScene {
       r = ["advisor_desk", "flow_studio", "#06b6d4"];
     } else if (rec.agent_id === "systems-engineer") {
       r = ["ceo_desk", "rd_lab", "#84cc16"];
+    } else if (rec.agent_id === "claude-3d-director") {
+      r = ["ceo_desk", "claude_3d_desk", "#f97316"];
+    } else if (rec.agent_id === "claude-coder") {
+      r = ["rd_lab", "rd_sub_1", "#fb923c"];
+    } else if (rec.agent_id === "claude-security") {
+      r = ["rd_lab", "rd_sub_2", "#ea580c"];
     } else if (rec.role === "scraper" || rec.agent_id.endsWith("-scraper")) {
       r = ["advisor_desk", "scout_terminal", "#f59e0b"];
     } else if (rec.agent_id === "scout-tt-worker") {

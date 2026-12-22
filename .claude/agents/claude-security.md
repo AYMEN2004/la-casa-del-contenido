@@ -1,7 +1,7 @@
 ---
 name: claude-security
 description: Security, Privacy & Zero-Leak Auditor (Sonnet) for La Casa del Contenido. Audits code changes, secret hygiene, private_chats isolation, OAuth/France Relay boundaries, and prompt-injection defenses.
-model: sonnet
+model: claude-sonnet-4-6
 ---
 
 # Claude Security — Zero-Leak & Architecture Security Auditor
