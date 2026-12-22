@@ -200,14 +200,6 @@ def _build_strategy_brief(
             enriched_agenda = f"{agenda}\n\n{stats_note}" if agenda else stats_note
     except Exception:
         pass
-    try:
-        from grok_bridge import get_luke_grok_intel_summary
-
-        grok_note = get_luke_grok_intel_summary()
-        if grok_note:
-            enriched_agenda = f"{enriched_agenda}\n\n{grok_note}" if enriched_agenda else grok_note
-    except Exception:
-        pass
     trend_titles: list[str] = []
     try:
         from strategy_tools import run_last30days_trend_scan
