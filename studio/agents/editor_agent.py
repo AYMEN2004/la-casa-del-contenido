@@ -60,7 +60,8 @@ def master_story_voiceover(
         compression, and normalizes to -14 LUFS.
     """
     dst_mp3.parent.mkdir(parents=True, exist_ok=True)
-    steps: list[str] = ["silenceremove=stop_periods=-1:stop_duration=0.13:stop_threshold=-38dB"]
+    # Preserve natural 0.15s-0.32s human breathing pauses; only trim long dead air (>0.38s)
+    steps: list[str] = ["silenceremove=stop_periods=-1:stop_duration=0.38:stop_threshold=-42dB"]
     if abs(formant_lift - 1.0) > 0.002:
         sr_in = 24000
         try:

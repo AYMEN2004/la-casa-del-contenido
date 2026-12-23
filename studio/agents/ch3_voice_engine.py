@@ -71,12 +71,12 @@ def _read_env(key: str, default: str = "") -> str:
 
 
 def get_active_backend() -> str:
-    pref = _read_env("CH3_VOICE_BACKEND", "local_kokoro_teen").lower()
-    if pref in ("local_kokoro_teen", "edge_tts", "colab_qwen3_tts", "elevenlabs", "local_kokoro"):
+    pref = _read_env("CH3_VOICE_BACKEND", "colab_cloud_voice").lower()
+    if pref in ("colab_cloud_voice", "colab_qwen3_tts", "elevenlabs", "edge_tts", "local_kokoro_teen", "local_kokoro"):
         return pref
     if _read_env("ELEVENLABS_API_KEY"):
         return "elevenlabs"
-    return "local_kokoro_teen"
+    return "colab_cloud_voice"
 
 
 def load_episode_script_json(script_json_path: Path) -> dict[str, Any]:
@@ -124,7 +124,8 @@ def apply_viral_voice_fx(
       - Crisp broadcast presence EQ (+2.5 dB @ 3.4 kHz), light compression, and -14 LUFS loudness.
     """
     dst_mp3.parent.mkdir(parents=True, exist_ok=True)
-    steps: list[str] = ["silenceremove=stop_periods=-1:stop_duration=0.13:stop_threshold=-38dB"]
+    # Preserve natural 0.15s-0.32s human breathing pauses; only trim dead air (>0.38s)
+    steps: list[str] = ["silenceremove=stop_periods=-1:stop_duration=0.38:stop_threshold=-42dB"]
     if abs(formant_lift - 1.0) > 0.002:
         sr_in = 24000
         try:
