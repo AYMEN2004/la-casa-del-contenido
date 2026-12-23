@@ -46,44 +46,31 @@ def master_story_voiceover(
     src_audio: Path,
     dst_mp3: Path,
     *,
-    formant_lift: float = 1.0,
-    pitch_factor: float = 1.16,
-    speed_factor: float = 1.35,
-    target_lufs: float = -14.0,
+    highpass_hz: int = 110,
+    target_lufs: float = -16.0,
+    max_true_peak: float = -1.5,
 ) -> Path:
     """
-    SYC (Editor) Story Voiceover Mastering Pre-Pass (OWNER-LOCKED Sample 3 @ 1.25x speed!):
-      - Runs BEFORE Remotion renders so Remotion receives crisp, high-energy audio.
-      - Default (`pitch=1.16`, `tempo=1.35`, `formant_lift=1.0`) matches the owner-approved
-        Sample 3 (`Kokoro Teen Blend`) played at 1.25x playback speed!
-      - Trims dead pauses (>0.13s), adds broadcast presence EQ (+2.5 dB @ 3.4 kHz), light
-        compression, and normalizes to -14 LUFS.
+    SYC (Editor) Clean Story Voiceover Master (Joint Antigravity + Claude Opus 5.6 Spec):
+      - ZERO `rubberband`, ZERO `asetrate`, ZERO presence EQ, ZERO compression/dynamic loudnorm!
+      - Applies ONLY clean sub-rumble `highpass` (110 Hz) + ONE static per-file linear gain
+        (`min(target_lufs - measured_I, max_true_peak - measured_TP)`), guaranteeing 100% clean
+        natural voice quality with zero metallic artifacts or dynamic pumping.
     """
     dst_mp3.parent.mkdir(parents=True, exist_ok=True)
-    # Preserve natural 0.15s-0.32s human breathing pauses; only trim long dead air (>0.38s)
-    steps: list[str] = ["silenceremove=stop_periods=-1:stop_duration=0.38:stop_threshold=-42dB"]
-    if abs(formant_lift - 1.0) > 0.002:
-        sr_in = 24000
-        try:
-            sr_out = subprocess.check_output(
-                ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate", "-of", "csv=p=0", str(src_audio)],
-                text=True,
-            ).strip()
-            if sr_out.isdigit():
-                sr_in = int(sr_out)
-        except Exception:
-            pass
-        steps.append(f"asetrate={sr_in}*{formant_lift:.3f},aresample=44100")
-    steps.extend(
-        [
-            f"rubberband=pitch={pitch_factor:.3f}:tempo={speed_factor:.3f}:pitchq=quality",
-            "highpass=f=85,equalizer=f=3400:t=q:w=1.4:g=2.5",
-            "acompressor=threshold=-16dB:ratio=3:attack=5:release=60",
-            f"loudnorm=I={target_lufs}:TP=-1.5:LRA=8",
-        ]
+    p1 = subprocess.run(
+        ["ffmpeg", "-y", "-i", str(src_audio), "-af", f"highpass=f={highpass_hz},loudnorm=I={target_lufs}:TP={max_true_peak}:LRA=11:print_format=json", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+        check=True,
     )
+    m = re.search(r"\{[\s\S]*\"input_i\"[\s\S]*\}", p1.stderr)
+    gain_db = 0.0
+    if m:
+        stats = json.loads(m.group(0))
+        gain_db = round(min(target_lufs - float(stats["input_i"]), max_true_peak - float(stats["input_tp"])), 2)
     subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-i", str(src_audio), "-af", ",".join(steps), "-ar", "44100", "-b:a", "192k", str(dst_mp3)],
+        ["ffmpeg", "-y", "-v", "error", "-i", str(src_audio), "-af", f"highpass=f={highpass_hz},volume={gain_db}dB", "-ar", "48000", "-b:a", "192k", str(dst_mp3)],
         check=True,
     )
     return dst_mp3
