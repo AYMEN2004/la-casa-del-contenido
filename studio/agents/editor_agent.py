@@ -42,6 +42,48 @@ def _file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def master_story_voiceover(
+    src_audio: Path,
+    dst_mp3: Path,
+    *,
+    formant_lift: float = 1.07,
+    pitch_factor: float = 1.14,
+    speed_factor: float = 1.04,
+    target_lufs: float = -14.0,
+) -> Path:
+    """
+    SYC (Editor) Story Voiceover Mastering Pre-Pass (runs BEFORE Remotion renders):
+      - Remotion `<Audio playbackRate>` alone changes speed without clean independent pitch/formant control.
+      - This FFmpeg `rubberband` chain trims boring dead gaps, lifts pitch & youthful timbre to match the
+        measured 161-179 Hz / 181-187 WPM viral storyteller benchmark, adds crisp vocal presence EQ,
+        and normalizes to -14 LUFS broadcast loudness!
+    """
+    dst_mp3.parent.mkdir(parents=True, exist_ok=True)
+    sr_in = 24000
+    try:
+        sr_out = subprocess.check_output(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate", "-of", "csv=p=0", str(src_audio)],
+            text=True,
+        ).strip()
+        if sr_out.isdigit():
+            sr_in = int(sr_out)
+    except Exception:
+        pass
+    af = (
+        f"silenceremove=stop_periods=-1:stop_duration=0.13:stop_threshold=-38dB,"
+        f"asetrate={sr_in}*{formant_lift:.3f},aresample=44100,"
+        f"rubberband=pitch={pitch_factor:.3f}:tempo={speed_factor:.3f}:pitchq=quality,"
+        f"highpass=f=90,equalizer=f=3500:t=q:w=1.4:g=2.6,"
+        f"acompressor=threshold=-16dB:ratio=3:attack=5:release=60,"
+        f"loudnorm=I={target_lufs}:TP=-1.5:LRA=8"
+    )
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(src_audio), "-af", af, "-ar", "44100", "-b:a", "192k", str(dst_mp3)],
+        check=True,
+    )
+    return dst_mp3
+
+
 def _probe_duration(path: Path) -> float:
     try:
         res = subprocess.run(
