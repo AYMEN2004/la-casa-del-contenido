@@ -71,12 +71,12 @@ def _read_env(key: str, default: str = "") -> str:
 
 
 def get_active_backend() -> str:
-    pref = _read_env("CH3_VOICE_BACKEND", "edge_tts").lower()
-    if pref in ("edge_tts", "local_kokoro_teen", "colab_qwen3_tts", "elevenlabs", "local_kokoro"):
+    pref = _read_env("CH3_VOICE_BACKEND", "local_kokoro_teen").lower()
+    if pref in ("local_kokoro_teen", "edge_tts", "colab_qwen3_tts", "elevenlabs", "local_kokoro"):
         return pref
     if _read_env("ELEVENLABS_API_KEY"):
         return "elevenlabs"
-    return "edge_tts"
+    return "local_kokoro_teen"
 
 
 def load_episode_script_json(script_json_path: Path) -> dict[str, Any]:
@@ -112,39 +112,161 @@ def apply_viral_voice_fx(
     src_audio: Path,
     dst_mp3: Path,
     *,
-    formant_lift: float = 1.07,
-    pitch_factor: float = 1.14,
-    speed_factor: float = 1.04,
+    formant_lift: float = 1.0,
+    pitch_factor: float = 1.16,
+    speed_factor: float = 1.35,
     target_lufs: float = -14.0,
 ) -> Path:
     """
-    Owner-mandated high-pitch + energetic speed + tight-gap mastering chain
-    (matches measured 161-179 Hz / 181-187 WPM viral Roblox storyteller benchmark).
+    Owner-locked viral storytelling voiceover mastering chain (Sample 3 @ 1.25x playback speed):
+      - Strips dead pauses (>0.13s)
+      - Clean studio `rubberband` pitch=1.16 + tempo=1.35 (matches Sample 3 played at 1.25x!)
+      - Crisp broadcast presence EQ (+2.5 dB @ 3.4 kHz), light compression, and -14 LUFS loudness.
     """
     dst_mp3.parent.mkdir(parents=True, exist_ok=True)
-    sr_in = 24000
-    try:
-        sr_out = subprocess.check_output(
-            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate", "-of", "csv=p=0", str(src_audio)],
-            text=True,
-        ).strip()
-        if sr_out.isdigit():
-            sr_in = int(sr_out)
-    except Exception:
-        pass
-    af = (
-        f"silenceremove=stop_periods=-1:stop_duration=0.13:stop_threshold=-38dB,"
-        f"asetrate={sr_in}*{formant_lift:.3f},aresample=44100,"
-        f"rubberband=pitch={pitch_factor:.3f}:tempo={speed_factor:.3f}:pitchq=quality,"
-        f"highpass=f=90,equalizer=f=3500:t=q:w=1.4:g=2.6,"
-        f"acompressor=threshold=-16dB:ratio=3:attack=5:release=60,"
-        f"loudnorm=I={target_lufs}:TP=-1.5:LRA=8"
+    steps: list[str] = ["silenceremove=stop_periods=-1:stop_duration=0.13:stop_threshold=-38dB"]
+    if abs(formant_lift - 1.0) > 0.002:
+        sr_in = 24000
+        try:
+            sr_out = subprocess.check_output(
+                ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate", "-of", "csv=p=0", str(src_audio)],
+                text=True,
+            ).strip()
+            if sr_out.isdigit():
+                sr_in = int(sr_out)
+        except Exception:
+            pass
+        steps.append(f"asetrate={sr_in}*{formant_lift:.3f},aresample=44100")
+    steps.extend(
+        [
+            f"rubberband=pitch={pitch_factor:.3f}:tempo={speed_factor:.3f}:pitchq=quality",
+            "highpass=f=85,equalizer=f=3400:t=q:w=1.4:g=2.5",
+            "acompressor=threshold=-16dB:ratio=3:attack=5:release=60",
+            f"loudnorm=I={target_lufs}:TP=-1.5:LRA=8",
+        ]
     )
+    af = ",".join(steps)
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-i", str(src_audio), "-af", af, "-ar", "44100", "-b:a", "192k", str(dst_mp3)],
         check=True,
     )
     return dst_mp3
+
+
+def synthesize_local_kokoro_teen(
+    script_json_path: Path,
+    *,
+    pitch_factor: float = 1.16,
+    speed_factor: float = 1.35,
+    max_shots: int = 0,
+) -> dict[str, Any]:
+    """
+    OWNER-LOCKED ZACK VOICE (Sample 3 @ 1.25x speed):
+    100% offline Kokoro-82M Teen Blend (`0.65 * am_liam + 0.35 * af_sky`, base speed 1.08)
+    mastered shot-by-shot via FFmpeg `rubberband` (`pitch=1.16`, `tempo=1.35`, zero dead gaps,
+    -14 LUFS) with exact per-shot timing JSON for CLAUDE-3D & SYC (Remotion)!
+    Zero API cost, zero Colab wait, 0 MB idle RAM.
+    """
+    import time
+    import numpy as np
+    import soundfile as sf
+    from kokoro_onnx import Kokoro
+
+    t0 = time.time()
+    model_fp = STUDIO_DIR / "downloads" / "models" / "kokoro" / "kokoro-v1.0.onnx"
+    voices_fp = STUDIO_DIR / "downloads" / "models" / "kokoro" / "voices-v1.0.bin"
+    if not model_fp.exists() or not voices_fp.exists():
+        return {"ok": False, "error": "Local Kokoro model files not found."}
+
+    payload = load_episode_script_json(script_json_path)
+    series = payload.get("series") or {}
+    ep = payload.get("episode") or {}
+    sid = str(series.get("series_id") or script_json_path.stem)
+    pnum = int(ep.get("part_number") or 1)
+    lines = build_shot_voice_lines(script_json_path)
+    if max_shots > 0:
+        lines = lines[:max_shots]
+
+    out_dir = AUDIO_OUT_DIR / f"{sid}_part{pnum}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    kok = Kokoro(str(model_fp), str(voices_fp))
+    blend = 0.65 * kok.get_voice_style("am_liam") + 0.35 * kok.get_voice_style("af_sky")
+    shot_files: list[Path] = []
+    timeline: list[dict[str, Any]] = []
+    cursor = 0.0
+
+    for sh in lines:
+        samples, sr = kok.create(sh["text"], voice=blend, speed=1.08, lang="en-us")
+        raw_wav = out_dir / f"raw_shot_{sh['shot_number']:02d}.wav"
+        mast_mp3 = out_dir / f"shot_{sh['shot_number']:02d}.mp3"
+        sf.write(str(raw_wav), samples.astype(np.float32), sr)
+        apply_viral_voice_fx(
+            raw_wav,
+            mast_mp3,
+            formant_lift=1.0,
+            pitch_factor=pitch_factor,
+            speed_factor=speed_factor,
+        )
+        raw_wav.unlink(missing_ok=True)
+        shot_files.append(mast_mp3)
+        dur = float(
+            subprocess.check_output(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(mast_mp3)],
+                text=True,
+            ).strip()
+        )
+        timeline.append(
+            {
+                "shot_number": sh["shot_number"],
+                "hero_expression": sh["hero_expression"],
+                "text": sh["text"],
+                "start_sec": round(cursor, 3),
+                "end_sec": round(cursor + dur, 3),
+                "duration_sec": round(dur, 3),
+            }
+        )
+        cursor += dur
+    del kok  # immediately free ONNX RAM (0 MB idle)
+
+    concat_list = out_dir / "concat.txt"
+    concat_list.write_text("\n".join(f"file '{p.as_posix()}'" for p in shot_files), encoding="utf-8")
+    final_mp3 = out_dir / f"{sid}_part{pnum}_zack_locked_voice.mp3"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(final_mp3)],
+        check=True,
+    )
+    concat_list.unlink(missing_ok=True)
+
+    man_fp = out_dir / f"{sid}_part{pnum}_timings.json"
+    man_fp.write_text(
+        json.dumps(
+            {
+                "series_id": sid,
+                "part_number": pnum,
+                "engine": "local_kokoro_teen",
+                "voice_blend": "0.65*am_liam + 0.35*af_sky",
+                "preset": "Sample 3 @ 1.25x speed (locked by owner)",
+                "fx": {"kokoro_speed": 1.08, "rubberband_pitch": pitch_factor, "rubberband_tempo": speed_factor},
+                "total_audio_sec": round(cursor, 2),
+                "generation_sec": round(time.time() - t0, 2),
+                "shots": timeline,
+                "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    return {
+        "ok": True,
+        "backend": "local_kokoro_teen",
+        "mp3_path": str(final_mp3),
+        "timings_path": str(man_fp),
+        "shots_count": len(timeline),
+        "duration_sec": round(cursor, 2),
+        "generation_sec": round(time.time() - t0, 2),
+    }
 
 
 def normalize_lufs(src_audio: Path, dst_mp3: Path, *, target_lufs: float = -14.0) -> Path:
@@ -650,7 +772,9 @@ def main() -> None:
 
     backend = args.backend or get_active_backend()
     fp = Path(args.script_json)
-    if backend == "edge_tts":
+    if backend == "local_kokoro_teen":
+        res = synthesize_local_kokoro_teen(fp, max_shots=args.max_shots)
+    elif backend == "edge_tts":
         res = synthesize_edge_tts(fp, voice=args.voice)
     elif backend == "colab_qwen3_tts":
         res = export_colab_qwen3_notebook(fp)
