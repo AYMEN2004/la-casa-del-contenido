@@ -233,7 +233,7 @@ def synthesize_local_kokoro_teen(
     concat_list.write_text("\n".join(f"file '{p.as_posix()}'" for p in shot_files), encoding="utf-8")
     final_mp3 = out_dir / f"{sid}_part{pnum}_zack_locked_voice.mp3"
     subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(final_mp3)],
+        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-ar", "44100", "-b:a", "192k", str(final_mp3)],
         check=True,
     )
     concat_list.unlink(missing_ok=True)
@@ -348,7 +348,7 @@ def synthesize_edge_tts(
     concat_list.write_text("\n".join(f"file '{p.as_posix()}'" for p in shot_files), encoding="utf-8")
     final_mp3 = out_dir / f"{sid}_part{pnum}_zack_edge_highpitch.mp3"
     subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(final_mp3)],
+        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-ar", "44100", "-b:a", "192k", str(final_mp3)],
         check=True,
     )
     concat_list.unlink(missing_ok=True)
